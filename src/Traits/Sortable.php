@@ -186,7 +186,16 @@ trait Sortable
         }
 
         // Dynamic relations registered with Model::resolveRelationUsing()
-        if ($model->relationResolver(get_class($model), $name)) {
+        // (relationResolver() is missing or protected in older Laravel versions, so call it in the model scope)
+        $resolver = function () use ($name) {
+            if (method_exists($this, 'relationResolver')) {
+                return $this->relationResolver(static::class, $name);
+            }
+
+            return static::$relationResolvers[static::class][$name] ?? null;
+        };
+
+        if ($resolver->call($model)) {
             return true;
         }
 
