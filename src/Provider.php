@@ -3,6 +3,7 @@
 namespace Akaunting\Sortable;
 
 use Akaunting\Sortable\View\Components\SortableLink;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\View\Compilers\BladeCompiler;
@@ -39,6 +40,12 @@ class Provider extends ServiceProvider
     {
         $this->callAfterResolving('blade.compiler', function (BladeCompiler $compiler) {
             $compiler->directive('sortablelink', function ($expression) {
+                $expression = trim((string) $expression);
+
+                if ($expression === '') {
+                    throw new \InvalidArgumentException('The @sortablelink directive requires at least a column argument.');
+                }
+
                 $expression = ($expression[0] === '(') ? substr($expression, 1, -1) : $expression;
 
                 return "<?php echo \Akaunting\Sortable\Support\SortableLink::render(array ({$expression}));?>";
@@ -53,7 +60,12 @@ class Provider extends ServiceProvider
 
     public function registerMacros()
     {
-        request()->macro('allFilled', function (array $keys) {
+        // Kept for backward compatibility, the package itself uses Request::filled() now
+        if (Request::hasMacro('allFilled')) {
+            return;
+        }
+
+        Request::macro('allFilled', function (array $keys) {
             foreach ($keys as $key) {
                 if (! $this->filled($key)) {
                     return false;

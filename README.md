@@ -52,7 +52,7 @@ class Post extends Model
 }
 ```
 
-If you don't define the `$sortable` array, the `Scheme::hasColumn()` function is used which runs an extra database query.
+If you don't define the `$sortable` array, the `Schema::hasColumn()` function is used which runs an extra database query. In that case the columns listed in the model's `$hidden` array (`password`, `remember_token` etc.) can never be used for sorting. Defining `$sortable` is still the recommended and safest way.
 
 ### Scope
 
@@ -89,6 +89,8 @@ The *first* parameter is the column in database. The *second* one is displayed i
 
 Only the first parameter is required.
 
+The generated `href`, `class` and the extra attributes are HTML escaped (so `&` in the query string is rendered as `&amp;`), attribute names that are not valid are dropped and `javascript:`, `vbscript:` or `data:` URLs are ignored for the `href` attribute.
+
 Examples:
 
 ```blade
@@ -112,7 +114,7 @@ Same as the directive, there is also a `blade` component for you to create sorta
 
 ### Sorting Relationships
 
-The package supports `HasOne` and `BelongsTo` relational sorting:
+The package supports `HasOne`, `MorphOne` and `BelongsTo` relational sorting. Only real relation methods of the model are accepted, other methods are never called through the `relation.column` syntax:
 
 ```php
 class Post extends Model

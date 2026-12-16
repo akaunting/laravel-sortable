@@ -23,3 +23,11 @@
 *.scss linguist-vendored
 *.js linguist-vendored
 CHANGELOG.md export-ignore
+
+# Keep development files out of the dist archive
+/.github export-ignore
+/tests export-ignore
+/.editorconfig export-ignore
+/.gitattributes export-ignore
+/.styleci.yml export-ignore
+/phpunit.xml export-ignore

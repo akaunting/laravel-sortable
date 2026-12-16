@@ -24,6 +24,16 @@ class User extends Model
         return $this->hasOne(Profile::class, 'user_id', 'id');
     }
 
+    public function profiles()
+    {
+        return $this->hasMany(Profile::class, 'user_id', 'id');
+    }
+
+    public function notARelation(): string
+    {
+        return 'not a relation';
+    }
+
     public function addressSortable($query, $direction)
     {
         return $query->join('profiles', 'users.id', '=', 'profiles.user_id')->orderBy('address', $direction)->select('users.*');
