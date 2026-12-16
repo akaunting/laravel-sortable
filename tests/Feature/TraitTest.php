@@ -329,6 +329,7 @@ class TraitTest extends TestCase
     {
         $reflection = new \ReflectionClass(get_class($object));
         $method     = $reflection->getMethod($methodName);
+        $method->setAccessible(true); // Required before PHP 8.1
         return $method->invokeArgs($object, $parameters);
     }
 }
