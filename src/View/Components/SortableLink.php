@@ -3,6 +3,7 @@
 namespace Akaunting\Sortable\View\Components;
 
 use Akaunting\Sortable\Support\SortableLink as Base;
+use Illuminate\Support\HtmlString;
 use Illuminate\View\Component;
 
 class SortableLink extends Component
@@ -17,7 +18,7 @@ class SortableLink extends Component
     /**
      * The sortablelink title.
      *
-     * @var string
+     * @var string|\Illuminate\Contracts\Support\Htmlable|null
      */
     public $title;
 
@@ -38,13 +39,13 @@ class SortableLink extends Component
     /**
      * Create the component instance.
      *
-     * @param  string  $title
      * @param  string  $column
-     * @param  array  $parameters
-     * @param  array  $attribute
+     * @param  string|\Illuminate\Contracts\Support\Htmlable|null  $title
+     * @param  array  $query
+     * @param  array  $arguments
      * @return void
      */
-    public function __construct($column, $title, $query = [], $arguments = [])
+    public function __construct($column, $title = null, $query = [], $arguments = [])
     {
         $this->column = $column;
         $this->title = $title;
@@ -55,15 +56,19 @@ class SortableLink extends Component
     /**
      * Get the view / contents that represent the component.
      *
-     * @return \Illuminate\View\View|\Closure|string
+     * The link is returned as an HtmlString on purpose: a plain string returned
+     * from a component is compiled by Laravel as a Blade template, which would
+     * evaluate request and title data as Blade code.
+     *
+     * @return \Illuminate\Contracts\Support\Htmlable
      */
     public function render()
     {
-        return Base::render([
+        return new HtmlString(Base::render([
             $this->column,
             $this->title,
             $this->query,
             $this->arguments,
-        ]);
+        ]));
     }
 }

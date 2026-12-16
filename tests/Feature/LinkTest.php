@@ -4,6 +4,7 @@ namespace Akaunting\Sortable\Tests\Feature;
 
 use Akaunting\Sortable\Support\SortableLink;
 use Akaunting\Sortable\Tests\TestCase;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\HtmlString;
@@ -16,7 +17,7 @@ class LinkTest extends TestCase
         Request::replace($parameters);
 
         $link     = SortableLink::render(['column']);
-        $expected = http_build_query($parameters);
+        $expected = e(http_build_query($parameters));
 
         $this->assertStringContainsString($expected, $link);
     }
@@ -27,7 +28,7 @@ class LinkTest extends TestCase
         Request::replace($parameters);
 
         $link     = SortableLink::render(['column']);
-        $expected = http_build_query($parameters);
+        $expected = e(http_build_query($parameters));
 
         $this->assertStringContainsString($expected, $link);
     }
@@ -56,7 +57,7 @@ class LinkTest extends TestCase
 
         $icon = config('sortable.icons.default');
 
-        $expected = '<a href="http://localhost?a=b&sort=column&direction=asc" c="d">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
+        $expected = '<a href="http://localhost?a=b&amp;sort=column&amp;direction=asc" c="d">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
 
         $this->assertSame($expected, $link);
     }
@@ -68,7 +69,7 @@ class LinkTest extends TestCase
 
         $icon = config('sortable.icons.default');
 
-        $expected = '<a href="http://localhost?sort=column&direction=asc">column</a>' . SortableLink::getIconHtml($icon);
+        $expected = '<a href="http://localhost?sort=column&amp;direction=asc">column</a>' . SortableLink::getIconHtml($icon);
 
         $this->assertSame($expected, $link);
     }
@@ -81,7 +82,7 @@ class LinkTest extends TestCase
 
         $icon = config('sortable.icons.default');
 
-        $expected = '<a href="http://localhost?sort=column&direction=asc">Column</a>' . SortableLink::getIconHtml($icon);
+        $expected = '<a href="http://localhost?sort=column&amp;direction=asc">Column</a>' . SortableLink::getIconHtml($icon);
 
         $this->assertSame($expected, $link);
     }
@@ -94,7 +95,7 @@ class LinkTest extends TestCase
 
         $icon = config('sortable.icons.default');
 
-        $expected = '<a href="http://localhost?sort=column&direction=asc">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
+        $expected = '<a href="http://localhost?sort=column&amp;direction=asc">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
 
         $this->assertSame($expected, $link);
     }
@@ -107,7 +108,7 @@ class LinkTest extends TestCase
 
         $icon = config('sortable.icons.default');
 
-        $expected = '<a href="http://localhost?sort=column&direction=asc">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
+        $expected = '<a href="http://localhost?sort=column&amp;direction=asc">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
 
         $this->assertSame($expected, $link);
     }
@@ -120,7 +121,7 @@ class LinkTest extends TestCase
 
         $icon = config('sortable.icons.default');
 
-        $expected = '<a href="http://localhost?sort=column&direction=asc"><em>ColumnTitle</em></a>' . SortableLink::getIconHtml($icon);
+        $expected = '<a href="http://localhost?sort=column&amp;direction=asc"><em>ColumnTitle</em></a>' . SortableLink::getIconHtml($icon);
 
         $this->assertSame($expected, $link);
     }
@@ -131,9 +132,48 @@ class LinkTest extends TestCase
 
         $icon = config('sortable.icons.default');
 
-        $expected = '<a href="http://localhost/custom-path?a=b&sort=column&direction=asc" c="d">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
+        $expected = '<a href="http://localhost/custom-path?a=b&amp;sort=column&amp;direction=asc" c="d">ColumnTitle</a>' . SortableLink::getIconHtml($icon);
 
         $this->assertSame($expected, $link);
+    }
+
+    public function testAnchorAttributesAreEscaped(): void
+    {
+        $link = SortableLink::render(['column', 'ColumnTitle', [], [
+            'title'                 => '"><script>alert(1)</script>',
+            '"><img src=x onerror=' => 'x',
+            'data-ok'               => 'yes',
+        ]]);
+
+        $this->assertStringNotContainsString('<script>', $link);
+        $this->assertStringNotContainsString('<img', $link);
+        $this->assertStringContainsString('title="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"', $link);
+        $this->assertStringContainsString('data-ok="yes"', $link);
+    }
+
+    public function testAnchorClassIsEscaped(): void
+    {
+        $link = SortableLink::render(['column', 'ColumnTitle', [], ['class' => 'btn" onclick="alert(1)']]);
+
+        $this->assertStringContainsString('class="btn&quot; onclick=&quot;alert(1)"', $link);
+        $this->assertStringNotContainsString('onclick="alert', $link);
+    }
+
+    public function testScriptHrefIsRejected(): void
+    {
+        foreach (['javascript:alert(1)', ' JaVaScRiPt:alert(1)', "java\tscript:alert(1)", 'data:text/html,x', 'vbscript:x'] as $href) {
+            $link = SortableLink::render(['column', 'ColumnTitle', [], ['href' => $href]]);
+
+            $this->assertStringStartsWith('<a href="http://localhost?sort=column', $link, $href);
+        }
+    }
+
+    public function testDirectiveRendersLink(): void
+    {
+        $html = Blade::render("@sortablelink('column', 'ColumnTitle')");
+
+        $this->assertStringContainsString('href="http://localhost?sort=column&amp;direction=asc"', $html);
+        $this->assertStringContainsString('>ColumnTitle</a>', $html);
     }
 
     public function testParseParameters(): void

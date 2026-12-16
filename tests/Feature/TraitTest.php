@@ -2,10 +2,13 @@
 
 namespace Akaunting\Sortable\Tests\Feature;
 
-use Akaunting\Sortable\Tests\Models\Profile;
+use Akaunting\Sortable\Exceptions\SortableException;
+use Akaunting\Sortable\Tests\Models\Account;
 use Akaunting\Sortable\Tests\TestCase;
 use Illuminate\Support\Arr;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\Schema;
 
 class TraitTest extends TestCase
 {
@@ -144,10 +147,80 @@ class TraitTest extends TestCase
         $this->expectException('\Exception');
         $this->expectExceptionCode(0);
 
-        $query    = $this->user->hasMany(Profile::class)->newQuery();
-        $relation = $query->getRelation('profile');
+        $query    = $this->user->newQuery();
+        $relation = $query->getRelation('profiles');
 
         $this->invokeMethod($this->user, 'queryJoinBuilder', [$query, $relation]);
+    }
+
+    public function testSortingByUnsupportedRelationThrowsException(): void
+    {
+        $this->expectException(SortableException::class);
+        $this->expectExceptionCode(2);
+
+        $this->invokeMethod($this->user, 'queryOrderBuilder', [$this->user->newQuery(), ['sort' => 'profiles.phone', 'direction' => 'asc']]);
+    }
+
+    public function testSortingByUnknownRelationThrowsException(): void
+    {
+        $this->expectException(SortableException::class);
+        $this->expectExceptionCode(1);
+
+        $this->invokeMethod($this->user, 'queryOrderBuilder', [$this->user->newQuery(), ['sort' => 'missing.phone', 'direction' => 'asc']]);
+    }
+
+    public function testModelMethodsAreNotCalledAsRelations(): void
+    {
+        foreach (['delete', 'forceDelete', 'truncate', 'touch', 'notARelation', 'addressSortable'] as $method) {
+            try {
+                $this->invokeMethod($this->user, 'queryOrderBuilder', [$this->user->newQuery(), ['sort' => $method . '.id', 'direction' => 'asc']]);
+
+                $this->fail("Method {$method}() was accepted as a relation.");
+            } catch (SortableException $e) {
+                $this->assertSame(1, $e->getCode(), $method);
+            }
+        }
+    }
+
+    public function testArrayRequestParametersAreIgnored(): void
+    {
+        Request::replace(['sort' => ['name'], 'direction' => 'asc']);
+        $this->assertNull($this->user->scopeSortable($this->user->newQuery())->getQuery()->orders);
+
+        Request::replace(['sort' => 'name', 'direction' => ['asc']]);
+        $this->assertNull($this->user->scopeSortable($this->user->newQuery())->getQuery()->orders);
+    }
+
+    public function testDirectionIsCaseInsensitive(): void
+    {
+        Request::replace(['sort' => 'name', 'direction' => 'DESC']);
+
+        $orders = $this->user->scopeSortable($this->user->newQuery())->getQuery()->orders;
+
+        $this->assertEquals(['column' => 'users.name', 'direction' => 'desc'], head($orders));
+    }
+
+    public function testHiddenColumnsAreNotSortableWithSchemaFallback(): void
+    {
+        Schema::create('accounts', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('name');
+            $table->string('password');
+        });
+
+        $account = new Account();
+
+        Request::replace(['sort' => 'password', 'direction' => 'asc']);
+        $this->assertNull($account->scopeSortable($account->newQuery())->getQuery()->orders);
+
+        Request::replace(['sort' => 'name', 'direction' => 'asc']);
+        $this->assertEquals(
+            ['column' => 'accounts.name', 'direction' => 'asc'],
+            head($account->scopeSortable($account->newQuery())->getQuery()->orders)
+        );
+
+        Request::replace(['sort' => 'missing', 'direction' => 'asc']);
+        $this->assertNull($account->scopeSortable($account->newQuery())->getQuery()->orders);
     }
 
     public function testSortableWithDefaultUsesConfig(): void
@@ -256,8 +329,6 @@ class TraitTest extends TestCase
     {
         $reflection = new \ReflectionClass(get_class($object));
         $method     = $reflection->getMethod($methodName);
-        $method->setAccessible(true);
-
         return $method->invokeArgs($object, $parameters);
     }
 }

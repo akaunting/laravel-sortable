@@ -6,24 +6,33 @@ use Akaunting\Sortable\Exceptions\SortableException;
 use Akaunting\Sortable\Support\SortableLink;
 use BadMethodCallException;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use ReflectionMethod;
+use ReflectionNamedType;
 
 trait Sortable
 {
     /**
-     * @param array|null $defaultParameters
+     * @param array|string|null $defaultParameters
      *
      * @throws SortableException
      */
     public function scopeSortable(Builder $query, $defaultParameters = null): Builder
     {
-        if (request()->allFilled(['sort', 'direction']) && $this->columnExists($this, request()->get('sort'))) { // allFilled() is macro
-            return $this->queryOrderBuilder($query, request()->only(['sort', 'direction']));
+        $sort      = request()->input('sort');
+        $direction = request()->input('direction');
+
+        if (is_string($sort) && is_string($direction)
+            && request()->filled(['sort', 'direction'])
+            && $this->columnExists($this, $sort)) {
+            return $this->queryOrderBuilder($query, ['sort' => $sort, 'direction' => $direction]);
         }
 
         if (is_null($defaultParameters)) {
@@ -51,7 +60,7 @@ trait Sortable
     private function getDefaultSortable()
     {
         if (config('sortable.default_first_column', false)) {
-            $sortBy = Arr::first($this->sortable);
+            $sortBy = Arr::first((array) ($this->sortable ?? []));
 
             if (! is_null($sortBy)) {
                 return [$sortBy => config('sortable.default_direction', 'asc')];
@@ -79,6 +88,10 @@ trait Sortable
             $relationName = $explodeResult[0];
             $column       = $explodeResult[1];
 
+            if (! $this->isSortableRelation($query->getModel(), $relationName)) {
+                throw new SortableException($relationName, 1);
+            }
+
             try {
                 $relation = $query->getRelation($relationName);
                 $query    = $this->queryJoinBuilder($query, $relation);
@@ -95,7 +108,7 @@ trait Sortable
             return call_user_func_array([$model, Str::camel($column) . 'Sortable'], [$query, $direction]);
         }
 
-        if (isset($model->sortableAs) && in_array($column, $model->sortableAs)) {
+        if (isset($model->sortableAs) && in_array($column, (array) $model->sortableAs, true)) {
             $query = $query->orderBy($column, $direction);
         } elseif ($this->columnExists($model, $column)) {
             $column = $model->getTable() . '.' . $column;
@@ -108,12 +121,14 @@ trait Sortable
     private function parseParameters(array $parameters): array
     {
         $column = Arr::get($parameters, 'sort');
-        if (empty($column)) {
+        if (empty($column) || ! is_string($column)) {
             return [null, null];
         }
 
-        $direction = Arr::get($parameters, 'direction', []);
-        if (! in_array(strtolower($direction), ['asc', 'desc'])) {
+        $direction = Arr::get($parameters, 'direction');
+        $direction = is_string($direction) ? strtolower($direction) : null;
+
+        if (! in_array($direction, ['asc', 'desc'], true)) {
             $direction = config('sortable.default_direction', 'asc');
         }
 
@@ -121,7 +136,7 @@ trait Sortable
     }
 
     /**
-     * @param BelongsTo|HasOne $relation
+     * @param BelongsTo|HasOne|MorphOne $relation
      *
      * @throws \Exception
      */
@@ -149,11 +164,75 @@ trait Sortable
         return $this->formJoin($query, $parentTable, $relatedTable, $parentPrimaryKey, $relatedPrimaryKey);
     }
 
+    /**
+     * Make sure the given name is a relation method of the model before it is called.
+     * Without this check any public method without parameters (delete, restore, ...)
+     * could be invoked through the "relation.column" sort syntax.
+     */
+    private function isSortableRelation(Model $model, string $name): bool
+    {
+        if ($name === '') {
+            return false;
+        }
+
+        // Dynamic relations registered with Model::resolveRelationUsing()
+        // (relationResolver() is missing or protected in older Laravel versions, so call it in the model scope)
+        $resolver = function () use ($name) {
+            if (method_exists($this, 'relationResolver')) {
+                return $this->relationResolver(static::class, $name);
+            }
+
+            return static::$relationResolvers[static::class][$name] ?? null;
+        };
+
+        if ($resolver->call($model)) {
+            return true;
+        }
+
+        if (! method_exists($model, $name) || method_exists(Model::class, $name)) {
+            return false;
+        }
+
+        $method = new ReflectionMethod($model, $name);
+
+        if (! $method->isPublic() || $method->isStatic() || $method->getNumberOfRequiredParameters() > 0) {
+            return false;
+        }
+
+        // Methods coming from framework traits, like SoftDeletes::restore()
+        foreach (class_uses_recursive($model) as $trait) {
+            if (Str::startsWith($trait, 'Illuminate\\') && method_exists($trait, $name)) {
+                return false;
+            }
+        }
+
+        $returnType = $method->getReturnType();
+
+        if ($returnType instanceof ReflectionNamedType) {
+            return ! $returnType->isBuiltin() && is_a($returnType->getName(), Relation::class, true);
+        }
+
+        // No return type or a union/intersection type, getRelation() and queryJoinBuilder() check the result
+        return true;
+    }
+
     private function columnExists($model, $column): bool
     {
-        return isset($model->sortable)
-                ? in_array($column, $model->sortable)
-                : Schema::connection($model->getConnectionName())->hasColumn($model->getTable(), $column);
+        if (! is_string($column) || $column === '') {
+            return false;
+        }
+
+        if (isset($model->sortable)) {
+            return in_array($column, (array) $model->sortable, true);
+        }
+
+        // Never allow sorting by hidden columns (password, tokens...) through the schema fallback,
+        // the order of the results would leak information about their values.
+        if (in_array($column, $model->getHidden(), true)) {
+            return false;
+        }
+
+        return Schema::connection($model->getConnectionName())->hasColumn($model->getTable(), $column);
     }
 
     /**
@@ -179,13 +258,13 @@ trait Sortable
     }
 
     /**
-     * @param $query
-     * @param $parentTable
-     * @param $relatedTable
-     * @param $parentPrimaryKey
-     * @param $relatedPrimaryKey
+     * @param Builder $query
+     * @param string  $parentTable
+     * @param string  $relatedTable
+     * @param string  $parentPrimaryKey
+     * @param string  $relatedPrimaryKey
      *
-     * @return mixed
+     * @return Builder
      */
     private function formJoin($query, $parentTable, $relatedTable, $parentPrimaryKey, $relatedPrimaryKey)
     {

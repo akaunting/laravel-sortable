@@ -33,7 +33,7 @@ class SortableLink
 
         $url = self::buildUrl($queryString, $anchorAttributes);
 
-        return '<a' . $anchorClass . ' href="' . $url . '"' . $anchorAttributesString . '>' . e($title) . $trailingTag;
+        return '<a' . $anchorClass . ' href="' . e($url) . '"' . $anchorAttributesString . '>' . e($title) . $trailingTag;
     }
 
     /**
@@ -107,8 +107,8 @@ class SortableLink
     {
         $icon = self::selectIcon($sortColumn);
 
-        $sort = request()->get('sort');
-        $dir = request()->get('direction');
+        $sort = request()->input('sort');
+        $dir = request()->input('direction');
 
         if (($sort == $sortParameter) && in_array($dir, ['asc', 'desc'])) {
             $icon .= ($dir === 'asc')
@@ -130,8 +130,8 @@ class SortableLink
     {
         $icon = config('sortable.icons.default');
 
-        foreach (config('sortable.types') as $value) {
-            if (in_array($sortColumn, $value['fields'])) {
+        foreach ((array) config('sortable.types', []) as $value) {
+            if (in_array($sortColumn, (array) ($value['fields'] ?? []), true)) {
                 $icon = $value['icon'];
             }
         }
@@ -174,29 +174,33 @@ class SortableLink
 
         $directionClassPrefix = config('sortable.direction_anchor_class_prefix');
         if (($directionClassPrefix !== null) && self::shouldShowActive($sortColumn)) {
-            $class[] = $directionClassPrefix . (request()->get('direction') === 'asc')
+            $class[] = $directionClassPrefix . (request()->input('direction') === 'asc')
                                                     ? config('sortable.asc_suffix', '-asc')
                                                     : config('sortable.desc_suffix', '-desc');
         }
 
         if (isset($anchorAttributes['class'])) {
-            $class = array_merge($class, explode(' ', $anchorAttributes['class']));
+            $class = array_merge($class, explode(' ', (string) $anchorAttributes['class']));
 
             unset($anchorAttributes['class']);
         }
 
-        return (empty($class)) ? '' : ' class="' . implode(' ', $class) . '"';
+        $class = array_filter($class, function ($value) {
+            return $value !== null && $value !== '';
+        });
+
+        return (empty($class)) ? '' : ' class="' . e(implode(' ', $class)) . '"';
     }
 
     private static function shouldShowActive(string $sortColumn): bool
     {
-        return request()->has('sort') && (request()->get('sort') == $sortColumn);
+        return request()->has('sort') && (request()->input('sort') === $sortColumn);
     }
 
     private static function buildQueryString(array $queryParameters, string $sortParameter, string $direction): string
     {
         $checkStrlenOrArray = function ($element) {
-            return is_array($element) ? $element : strlen($element);
+            return is_array($element) || (is_scalar($element) && (string) $element !== '');
         };
 
         $persistParameters = array_filter(request()->except('sort', 'direction', 'page'), $checkStrlenOrArray);
@@ -218,17 +222,47 @@ class SortableLink
 
         $attributes = [];
         foreach ($anchorAttributes as $k => $v) {
-            $attributes[] = $k . ('' != $v ? '="' . $v . '"' : '');
+            // Drop anything that is not a valid attribute name, it could break out of the tag
+            if (! is_string($k) || ! preg_match('/^[A-Za-z_:][-A-Za-z0-9_:.]*$/', $k)) {
+                continue;
+            }
+
+            if (is_array($v) || is_object($v)) {
+                continue;
+            }
+
+            $attributes[] = $k . ('' != $v ? '="' . e((string) $v) . '"' : '');
         }
 
-        return ' ' . implode(' ', $attributes);
+        return empty($attributes) ? '' : ' ' . implode(' ', $attributes);
     }
 
     private static function buildUrl(string $queryString, array $anchorAttributes): string
     {
-        $path = isset($anchorAttributes['href']) ? $anchorAttributes['href'] : request()->path();
+        $path = request()->path();
+
+        if (isset($anchorAttributes['href']) && is_string($anchorAttributes['href']) && self::isSafeHref($anchorAttributes['href'])) {
+            $path = $anchorAttributes['href'];
+        }
 
         return url($path . "?" . $queryString);
+    }
+
+    /**
+     * Reject script-capable URL schemes such as javascript: or data:
+     */
+    private static function isSafeHref(string $href): bool
+    {
+        // Browsers ignore control characters and whitespace inside the scheme
+        $normalized = strtolower(preg_replace('/[\x00-\x20\x7F]+/', '', $href));
+
+        foreach (['javascript:', 'vbscript:', 'data:'] as $scheme) {
+            if (str_starts_with($normalized, $scheme)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

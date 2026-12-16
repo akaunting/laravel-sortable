@@ -25,6 +25,11 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
 
+        // Turn PHP deprecations into exceptions instead of logging them, so they fail the tests
+        if (method_exists($this, 'withoutDeprecationHandling')) {
+            $this->withoutDeprecationHandling();
+        }
+
         $this->setUpDatabase();
 
         $this->setUpModels();
