@@ -22,11 +22,11 @@
     ],
     "require": {
         "php": "^8.2",
-        "laravel/framework": "^10.0|^11.0|^12.0|^13.0"
+        "laravel/framework": "^12.77|^13.46"
     },
     "require-dev": {
-        "phpunit/phpunit": "^10.5|^11.0|^12.0",
-        "orchestra/testbench": "^8.0|^9.1.4|^10.0|^11.0"
+        "phpunit/phpunit": "^11.5.50|^12.5.8",
+        "orchestra/testbench": "^10.0|^11.0"
     },
     "autoload": {
         "psr-4": {

@@ -21,25 +21,15 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.2', '8.3', '8.4', '8.5']
-        laravel: ['10.*', '11.*', '12.*', '13.*']
+        laravel: ['^12.77', '^13.46']
         stability: [prefer-lowest, prefer-stable]
         include:
-          - laravel: 10.*
-            testbench: 8.*
-          - laravel: 11.*
-            testbench: ^9.1.4
-          - laravel: 12.*
+          - laravel: ^12.77
             testbench: 10.*
-          - laravel: 13.*
+          - laravel: ^13.46
             testbench: 11.*
         exclude:
-          - laravel: 10.*
-            php: 8.4
-          - laravel: 10.*
-            php: 8.5
-          - laravel: 11.*
-            php: 8.5
-          - laravel: 13.*
+          - laravel: ^13.46
             php: 8.2
 
     steps:
@@ -65,8 +55,8 @@ jobs:
           restore-keys: composer-php${{ matrix.php }}-laravel${{ matrix.laravel }}-${{ matrix.stability }}-
 
       - name: Install dependencies
-        # Newer Composer refuses versions with security advisories (every Laravel 10 release and older minors
-        # picked by prefer-lowest), but the package must still be tested against them
+        # Newer Composer refuses versions with security advisories, keep testing the lowest supported
+        # versions even when a new advisory is published before the minimums are raised
         run: |
           composer config --no-interaction policy.advisories.block false || composer config --no-interaction audit.block-insecure false || true
           composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" --no-interaction --no-update
