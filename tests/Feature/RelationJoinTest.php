@@ -478,4 +478,60 @@ class RelationJoinTest extends TestCase
         $this->assertSame('desc', request()->input('direction'));
         $this->assertSame([30, 20, 10], $line->newQuery()->sortable(['amount' => 'asc'])->pluck('amount')->map('intval')->all());
     }
+
+    public function testCustomMethodWithoutReturnKeepsTheQuery(): void
+    {
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            protected $table = 'docs';
+
+            public $sortable = ['number'];
+
+            public function numberSortable($query, $direction)
+            {
+                $query->orderBy('docs.number', $direction);
+            }
+        };
+
+        Request::replace(['sort' => 'number', 'direction' => 'desc']);
+
+        $this->assertSame(['d3', 'd2', 'd1'], $model->newQuery()->sortable()->pluck('number')->all());
+    }
+
+    public function testLongSelfRelationAliasesAreHashed(): void
+    {
+        $table = str_repeat('a', 60);
+
+        Schema::create($table, function (Blueprint $blueprint) {
+            $blueprint->increments('id');
+            $blueprint->unsignedInteger('parent_id')->nullable();
+            $blueprint->string('name');
+        });
+
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            protected $guarded = [];
+
+            public $timestamps = false;
+
+            public function getTable()
+            {
+                return str_repeat('a', 60);
+            }
+
+            public function parent()
+            {
+                return $this->belongsTo(static::class, 'parent_id');
+            }
+        };
+
+        $sql = $model->newQuery()->sortable(['parent.name' => 'asc'])->toSql();
+
+        $this->assertMatchesRegularExpression('/as "sortable_[0-9a-f]{16}"/', $sql);
+        $this->assertStringNotContainsString('sortable_' . $table, $sql);
+    }
 }

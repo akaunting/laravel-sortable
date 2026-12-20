@@ -345,4 +345,32 @@ class LinkTest extends TestCase
         $this->expectExceptionCode(0);
         SortableLink::explodeSortParameter('author.publisher.');
     }
+
+    public function testInvalidDirectionGetsNoDirectionClass(): void
+    {
+        Config::set('sortable.direction_anchor_class_prefix', 'sorted');
+
+        Request::replace(['sort' => 'column', 'direction' => 'foo']);
+
+        $this->assertStringNotContainsString('sorted-', SortableLink::render(['column']));
+    }
+
+    public function testInvalidIconConfigValuesDoNotBreakTheLink(): void
+    {
+        Config::set('sortable.default_direction_unsorted', ['desc']);
+        Config::set('sortable.icons.wrapper', null);
+        Config::set('sortable.icons.prefix', ['x']);
+
+        $link = SortableLink::render(['column']);
+
+        $this->assertStringContainsString('direction=asc', $link);
+    }
+
+    public function testDirectiveWithAParenthesizedFirstArgument(): void
+    {
+        $compiled = Blade::compileString("@sortablelink(('col' . 'umn'), 'Title')");
+
+        $this->assertStringContainsString("render(array (('col' . 'umn'), 'Title'))", $compiled);
+        $this->assertStringContainsString("render(array ('column'))", Blade::compileString("@sortablelink('column')"));
+    }
 }

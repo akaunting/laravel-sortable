@@ -49,6 +49,8 @@ class SecurityTest extends TestCase
         $sql = Member::query()->sortable(['image.secret' => 'asc'])->toSql();
 
         $this->assertStringNotContainsString('order by', $sql);
+        // Nor joined without an order
+        $this->assertStringNotContainsString('join', $sql);
     }
 
     public function testMorphOneJoinOnlyMatchesTheParentMorphType(): void

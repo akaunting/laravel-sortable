@@ -49,8 +49,6 @@ class Provider extends ServiceProvider
                     throw new \InvalidArgumentException('The @sortablelink directive requires at least a column argument.');
                 }
 
-                $expression = ($expression[0] === '(') ? substr($expression, 1, -1) : $expression;
-
                 return "<?php echo \Akaunting\Sortable\Support\SortableLink::render(array ({$expression}));?>";
             });
         });

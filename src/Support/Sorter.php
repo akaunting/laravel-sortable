@@ -393,6 +393,13 @@ class Sorter
             // Every relation is resolved before the first join
             $joins = $this->resolveRelationPath($query, $relationPath);
 
+            // A column the related model can not sort is skipped, as a column of the model would be,
+            // instead of leaving the joins without an order
+            $last = end($joins);
+            if (! $this->isOrderableColumn($last[0]->getRelated(), $column)) {
+                return $query;
+            }
+
             $table   = $query->getModel()->getTable();
             $related = $model;
             $base    = $query->getQuery();
@@ -533,7 +540,10 @@ class Sorter
             return $this->{$method}($query, $direction, $table);
         };
 
-        return $caller->call($model);
+        $result = $caller->call($model);
+
+        // A method written like a scope changes the query without returning it
+        return ($result instanceof Builder) ? $result : $query;
     }
 
     /**
@@ -750,7 +760,24 @@ class Sorter
     {
         $relatedTable = $relation->getRelated()->getTable();
 
-        return ($relatedTable === $relation->getParent()->getTable()) ? 'sortable_' . $relatedTable : $relatedTable;
+        if ($relatedTable !== $relation->getParent()->getTable()) {
+            return $relatedTable;
+        }
+
+        $alias = 'sortable_' . $relatedTable;
+
+        // Stay within the identifier limit of the database (64 on MySQL, 63 on PostgreSQL)
+        return (strlen($alias) > 60) ? 'sortable_' . substr(md5($relatedTable), 0, 16) : $alias;
+    }
+
+    /**
+     * A column the sorting can use on the model: a custom method, a $sortableAs alias or a column (not a relation).
+     */
+    protected function isOrderableColumn(Model $model, string $column): bool
+    {
+        return $this->hasCustomSortMethod($model, $column)
+            || in_array($column, (array) $this->getSortableProperty($model, 'sortableAs'), true)
+            || ($this->columnExists($model, $column) && ! $this->isRelationName($model, $column));
     }
 
     /**

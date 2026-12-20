@@ -140,7 +140,8 @@ class SortableLink
             $direction = ($dir === 'desc') ? 'asc' : 'desc';
         } else {
             $icon      = config('sortable.icons.sortable');
-            $direction = strtolower((string) config('sortable.default_direction_unsorted', 'asc'));
+            $direction = config('sortable.default_direction_unsorted', 'asc');
+            $direction = is_string($direction) ? strtolower($direction) : 'asc';
 
             if (! in_array($direction, ['asc', 'desc'], true)) {
                 $direction = 'asc';
@@ -201,7 +202,8 @@ class SortableLink
         }
 
         $directionClassPrefix = config('sortable.direction_anchor_class_prefix');
-        if (($directionClassPrefix !== null) && self::shouldShowActive($sortColumn)) {
+        if (($directionClassPrefix !== null) && self::shouldShowActive($sortColumn)
+            && in_array(self::getRequestDirection(), ['asc', 'desc'], true)) {
             $class[] = $directionClassPrefix . ((self::getRequestDirection() === 'asc')
                                                     ? config('sortable.icons.asc_suffix', '-asc')
                                                     : config('sortable.icons.desc_suffix', '-desc'));
@@ -350,6 +352,10 @@ class SortableLink
         $suffix = config('sortable.icons.suffix');
         $wrapper = config('sortable.icons.wrapper');
 
-        return $prefix . str_replace('{icon}', $icon, $wrapper) . $suffix;
+        $prefix  = is_scalar($prefix) ? (string) $prefix : '';
+        $suffix  = is_scalar($suffix) ? (string) $suffix : '';
+        $wrapper = is_string($wrapper) ? $wrapper : '{icon}';
+
+        return $prefix . str_replace('{icon}', (string) $icon, $wrapper) . $suffix;
     }
 }

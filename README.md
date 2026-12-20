@@ -143,6 +143,8 @@ Examples:
 
 You can use any icon set you want. Just change the `icons.wrapper` from the config file accordingly. By default, it uses Font Awesome.
 
+The links drop the `page` query parameter, so a new sorting starts from the first page. A paginator with another page name (`paginate(10, ['*'], 'posts_page')`) keeps its page, remove it from the request query if needed.
+
 ### Blade Component
 
 Same as the directive, there is also a `blade` component for you to create sortable links in your views:
@@ -216,13 +218,20 @@ Relations can be nested, each step must be a `HasOne`, `MorphOne` or `BelongsTo`
 @sortablelink('author.company.country.name', trans('general.country'))
 ```
 
-Every relation of the path is checked against the model it belongs to: `company` must be listed in the `$sortable` of `Author` (`'company'` or `'company.name'`), and `name` must be allowed by the `Company` model. Only the first relation can rely on a model without `$sortable`, so an allowed relation never opens every model reachable from it. Listing the whole path (`'author.company.name'`) in `Post::$sortable` allows only that path. Paths coming from the request have at most `max_relation_depth` relations (3 by default), listed paths included; the default sorting given in your code has no limit.
+Every relation of the path is checked against the model it belongs to: `company` must be listed in the `$sortable` of `Author` (`'company'` or `'company.name'`), and `name` must be allowed by the `Company` model. Only the first relation can rely on a model without `$sortable`, so an allowed relation never opens every model reachable from it. Listing the whole path (`'author.company.name'`) in `Post::$sortable` allows only that path, the column must still be allowed by the `Company` model. Paths coming from the request have at most `max_relation_depth` relations (3 by default), listed paths included; the default sorting given in your code has no limit.
 
 The tables joined after the first relation are aliased with their path, e.g. `sortable_author_company`. When two relations point to the same table (`customer` and `vendor` both to `contacts`), the relation joined later is aliased with its name, e.g. `sortable_vendor`. If that alias is used too, a unique `sortable_{hash}` alias is picked.
 
 Sort values coming from the request that can't be used (unknown or unsupported relations, columns that are not allowed...) are ignored and the default sorting is applied.
 
 > **Note**: In case there is a self-referencing model (like comments, categories etc.); the joined table will be aliased with the `sortable_` prefix (e.g. `sortable_categories`), the base table keeps its name so global scopes still apply to it. `MorphOne` joins only match the parent's morph type and soft deleted related rows are not joined.
+
+> **Note**: Relation sorting adds a join to your query, keep these in mind:
+> - Qualify the columns of your own `where`, `select` and `orderBy` calls (`posts.status` instead of `status`), the joined table may have a column with the same name.
+> - Call `select()` and your own `join()` before `sortable()`.
+> - The constraints of a `HasOne` relation (`where`, `latestOfMany()`) and the global scopes of the related model are not applied to the join, only its keys, the morph type and soft deletes are.
+> - `distinct()` and `groupBy()` queries may be rejected by PostgreSQL and MySQL (`ONLY_FULL_GROUP_BY`) as the ordered column is not selected.
+> - `cursorPaginate()` can not be used with relation sorting, the cursor needs the ordered column on the model.
 
 ### Advanced Relation
 

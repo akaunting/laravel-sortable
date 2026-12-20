@@ -26,6 +26,11 @@
 - **Custom `{column}Sortable()` methods of the default sorting are not tie-breakers** of a request sort, they may join the same tables as the requested column. They are still used when the default sorting applies.
 - **A relation name listed in `$sortable` is skipped in the default sorting** (`default_first_column`, `sortable('author')`) instead of ordering by a column that does not exist.
 - **The default sorting no longer overwrites the sort of another list** on the same page: it is merged into the request only when the request has no `sort`.
+- **A default relation path whose column the related model can not sort is skipped** instead of joining without an order.
+- **Custom `{column}Sortable()` methods that do not return the query** (written like a scope) keep the query instead of throwing a `TypeError`.
+- **`@sortablelink` no longer strips the parentheses of its first argument** a second time, `@sortablelink(($column), 'Title')` works.
+- **Long aliases of self-referencing relations are hashed** too.
+- **The direction class** (`direction_anchor_class_prefix`) is only added for a valid direction, invalid icon config values no longer raise warnings.
 - **Joins of sub queries (`joinSub`) are recognized with a table prefix**, a relation to the same table gets its own alias instead of an ambiguous column error.
 - **An empty `relation_column_separator` config value falls back to `.`**
 
