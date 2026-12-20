@@ -4,6 +4,7 @@ namespace Akaunting\Sortable\Support;
 
 use Akaunting\Sortable\Exceptions\SortableException;
 use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 
 class SortableLink
@@ -203,7 +204,11 @@ class SortableLink
             return is_array($element) || (is_scalar($element) && (string) $element !== '');
         };
 
-        $persistParameters = array_filter(request()->except('sort', 'direction', 'page'), $checkStrlenOrArray);
+        // Only the query string is persisted, the request body (passwords, _token...) must never end up in a link
+        $persistParameters = array_filter(
+            Arr::except(request()->query(), ['sort', 'direction', 'page', '_token', '_method']),
+            $checkStrlenOrArray
+        );
         $queryString       = http_build_query(array_merge($queryParameters, $persistParameters, [
             'sort'      => $sortParameter,
             'direction' => $direction,
@@ -239,13 +244,16 @@ class SortableLink
 
     private static function buildUrl(string $queryString, array $anchorAttributes): string
     {
-        $path = request()->path();
+        // Keep the leading slash, so the request path is never taken as a full URL (javascript://...)
+        $path = '/' . ltrim(request()->path(), '/');
 
         if (isset($anchorAttributes['href']) && is_string($anchorAttributes['href']) && self::isSafeHref($anchorAttributes['href'])) {
             $path = $anchorAttributes['href'];
         }
 
-        return url($path . "?" . $queryString);
+        $url = url($path . "?" . $queryString);
+
+        return self::isSafeHref($url) ? $url : url('/?' . $queryString);
     }
 
     /**
