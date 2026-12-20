@@ -28,6 +28,32 @@ class Doc extends Model
         return $this->belongsTo(Contact::class, 'vendor_id');
     }
 
+    public function partner(): BelongsTo
+    {
+        return $this->belongsTo(Partner::class, 'vendor_id');
+    }
+
+    public function person(): BelongsTo
+    {
+        return $this->belongsTo(Person::class, 'customer_id');
+    }
+
+    /**
+     * A typed relation throwing when it is resolved.
+     */
+    public function broken(): BelongsTo
+    {
+        throw new \RuntimeException('broken relation');
+    }
+
+    /**
+     * A relation with a union return type.
+     */
+    public function either(): BelongsTo|\Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->belongsTo(Contact::class, 'customer_id');
+    }
+
     public function owner(): MorphTo
     {
         return $this->morphTo();

@@ -4,7 +4,11 @@ namespace Akaunting\Sortable\Tests\Feature;
 
 use Akaunting\Sortable\Exceptions\SortableException;
 use Akaunting\Sortable\Tests\Models\Doc;
+use Akaunting\Sortable\Support\Sorter;
+use Akaunting\Sortable\Tests\Models\Contact;
 use Akaunting\Sortable\Tests\TestCase;
+use Akaunting\Sortable\Traits\Sortable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +24,7 @@ class RelationJoinTest extends TestCase
         Schema::create('contacts', function (Blueprint $table) {
             $table->increments('id');
             $table->string('name');
+            $table->string('email')->default('');
         });
 
         Schema::create('docs', function (Blueprint $table) {
@@ -37,9 +42,9 @@ class RelationJoinTest extends TestCase
         });
 
         DB::table('contacts')->insert([
-            ['id' => 1, 'name' => 'Ada'],
-            ['id' => 2, 'name' => 'Bea'],
-            ['id' => 3, 'name' => 'Cem'],
+            ['id' => 1, 'name' => 'Ada', 'email' => 'z@x'],
+            ['id' => 2, 'name' => 'Bea', 'email' => 'a@x'],
+            ['id' => 3, 'name' => 'Cem', 'email' => 'm@x'],
         ]);
 
         // d1: Ada / Cem, d2: Bea / Ada, d3: Ada / Bea
@@ -122,5 +127,165 @@ class RelationJoinTest extends TestCase
         $this->assertStringContainsString('/docs?type=sale&amp;status=paid&amp;sort=number', $html);
         $this->assertStringContainsString('data-x="a&amp;b&quot;c"', $html);
         $this->assertStringNotContainsString('&amp;amp;', $html);
+    }
+
+    public function testListedColumnWithAMethodOfTheSameNameIsNotCalledAsARelation(): void
+    {
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            public static $called = false;
+
+            protected $table = 'docs';
+
+            public $sortable = ['number'];
+
+            public function number()
+            {
+                static::$called = true;
+
+                return $this->belongsTo(Contact::class, 'customer_id');
+            }
+        };
+
+        Request::replace(['sort' => 'number.name', 'direction' => 'asc']);
+        $this->assertNull($model->newQuery()->sortable()->getQuery()->orders);
+        $this->assertFalse($model::$called);
+
+        // The column itself is still sortable
+        Request::replace(['sort' => 'number', 'direction' => 'desc']);
+        $this->assertSame(['d3', 'd2', 'd1'], $model->newQuery()->sortable()->pluck('number')->all());
+    }
+
+    public function testRelatedColumnWithAMethodOfTheSameNameIsSortable(): void
+    {
+        // Person has no $sortable and an email() method, "email" is still one of its columns
+        Request::replace(['sort' => 'person.email', 'direction' => 'asc']);
+
+        $this->assertSame(['d2', 'd1', 'd3'], Doc::query()->sortable()->orderBy('docs.id')->pluck('number')->all());
+    }
+
+    public function testExplicitPathWithAColumnTheSortingCanNotUseIsIgnored(): void
+    {
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            protected $table = 'docs';
+
+            public $sortable = ['number', 'customer.email'];
+
+            public function customer()
+            {
+                return $this->belongsTo(Contact::class, 'customer_id');
+            }
+        };
+
+        // Contact only allows "name": no join without an order, the default sorting applies
+        Request::replace(['sort' => 'customer.email', 'direction' => 'asc']);
+
+        $query = $model->newQuery()->sortable(['number' => 'desc']);
+
+        $this->assertNull($query->getQuery()->joins);
+        $this->assertSame([['column' => 'docs.number', 'direction' => 'desc']], $query->getQuery()->orders);
+    }
+
+    public function testCustomMethodOfARelatedModelGetsTheAliasOfItsTable(): void
+    {
+        // The app joined contacts for the customer, the partner (vendor) is joined as sortable_partner
+        Request::replace(['sort' => 'partner.name', 'direction' => 'asc']);
+
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            protected $table = 'docs';
+
+            public $sortable = ['partner.name'];
+
+            public function partner()
+            {
+                return $this->belongsTo(\Akaunting\Sortable\Tests\Models\Partner::class, 'vendor_id');
+            }
+        };
+
+        $query = $model->newQuery()->join('contacts', 'docs.customer_id', '=', 'contacts.id')->select('docs.*')->sortable();
+
+        $this->assertStringContainsString('order by "sortable_partner"."name" asc', $query->toSql());
+        $this->assertSame(['d2', 'd3', 'd1'], $query->pluck('number')->all());
+    }
+
+    public function testAliasesOfOtherJoinsAreNotReused(): void
+    {
+        // The app uses the alias the package would pick for another table
+        $sub = DB::table('lines')->select('doc_id', 'amount');
+
+        $query = Doc::query()->leftJoinSub($sub, 'contacts', 'contacts.doc_id', '=', 'docs.id')->sortable(['customer.name' => 'asc']);
+
+        $this->assertStringContainsString('"contacts" as "sortable_customer"', $query->toSql());
+        $this->assertSame(['d1', 'd3', 'd2'], $query->pluck('number')->all());
+    }
+
+    public function testAFailingJoinDoesNotLeaveThePreviousOnes(): void
+    {
+        $sorter = new class(new Doc()) extends Sorter
+        {
+            protected function joinRelation(\Illuminate\Database\Eloquent\Builder $query, $relation, string $parentAlias, string $relatedAlias, string $fallbackAlias): string
+            {
+                if ($parentAlias !== 'docs') {
+                    throw new SortableException($fallbackAlias, 3);
+                }
+
+                return parent::joinRelation($query, $relation, $parentAlias, $relatedAlias, $fallbackAlias);
+            }
+        };
+
+        $query = Doc::query()->select('number');
+
+        try {
+            $sorter->apply($query, ['customer.country.name' => 'asc']);
+        } catch (SortableException $e) {
+            // Contact has no country relation, the path fails before any join
+        }
+
+        $this->assertNull($query->getQuery()->joins);
+        $this->assertSame(['number'], $query->getQuery()->columns);
+    }
+
+    public function testTypedRelationThrowingIsIgnoredFromTheRequest(): void
+    {
+        Request::replace(['sort' => 'broken.name', 'direction' => 'asc']);
+
+        $this->assertNull(Doc::query()->sortable()->getQuery()->orders);
+    }
+
+    public function testUnionReturnTypeOfRelationsIsAccepted(): void
+    {
+        Request::replace(['sort' => 'either.name', 'direction' => 'desc']);
+
+        $this->assertSame(['d2', 'd1', 'd3'], Doc::query()->sortable()->orderBy('docs.id')->pluck('number')->all());
+    }
+
+    public function testDynamicRelationIsAcceptedFromTheRequest(): void
+    {
+        Doc::resolveRelationUsing('dynamicVendor', function ($doc) {
+            return $doc->belongsTo(Contact::class, 'vendor_id');
+        });
+
+        Request::replace(['sort' => 'dynamicVendor.name', 'direction' => 'asc']);
+
+        $this->assertSame(['d2', 'd3', 'd1'], Doc::query()->sortable()->pluck('number')->all());
+    }
+
+    public function testMaxRelationDepthValues(): void
+    {
+        Request::replace(['sort' => 'customer.name', 'direction' => 'asc']);
+
+        foreach ([0, '0', 1, null, 'abc', -1] as $value) {
+            config()->set('sortable.max_relation_depth', $value);
+
+            $this->assertNotNull(Doc::query()->sortable()->getQuery()->orders, var_export($value, true));
+        }
     }
 }

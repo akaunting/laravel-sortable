@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Schema;
@@ -133,8 +134,7 @@ class Sorter
      * Accepted values:
      * - a column of $sortable, or of the table when $sortable is not defined (hidden columns excluded)
      * - an alias of $sortableAs
-     * - "relation.column" when "relation" or "relation.column" is in $sortable, or when $sortable is not defined
-     *   and "relation" is a relation method. The column is then checked against the related model.
+     * - a "relation.column" path allowed by isRelationPathAllowed()
      */
     protected function isRequestSortable(string $sort): bool
     {
@@ -159,7 +159,7 @@ class Sorter
             }
 
             // A relation name is not a column, ordering by it would only end with an SQL error
-            return ! $this->isSortableRelation($this->model, $sort);
+            return ! $this->isRelationName($this->model, $sort);
         }
 
         list($relationPath, $column) = $explodeResult;
@@ -180,7 +180,7 @@ class Sorter
     {
         $separator = $this->getSeparator();
         $names     = explode($separator, $relationPath);
-        $maxDepth  = (int) config('sortable.max_relation_depth', 3);
+        $maxDepth  = $this->getMaxRelationDepth();
 
         if ($maxDepth > 0 && count($names) > $maxDepth) {
             return false;
@@ -201,6 +201,12 @@ class Sorter
                     if (! in_array($name, (array) $sortable, true)) {
                         return false;
                     }
+
+                    // A listed column with a method of the same name ("status" and status()) is not a relation
+                    if (! $this->isTypedRelation($model, $name)
+                        && in_array(strtolower($name), $this->getTableColumns($model), true)) {
+                        return false;
+                    }
                 } elseif ($index > 0 || ! $this->isTypedRelation($model, $name)) {
                     return false;
                 }
@@ -215,15 +221,18 @@ class Sorter
             $model = $relation->getRelated();
         }
 
+        $isCustom = $this->hasCustomSortMethod($model, $column)
+            || in_array($column, (array) $this->getSortableProperty($model, 'sortableAs'), true);
+
+        // The explicit path allows the custom methods and aliases of the related model, otherwise the column must
+        // be one the sorting will really use, so the request is not left with a join and no order
         if ($explicit) {
-            return true;
+            return $isCustom || $this->columnExists($model, $column);
         }
 
-        // Custom methods and aliases of the related model expect a specific query, they need the explicit path
-        return ! $this->hasCustomSortMethod($model, $column)
-            && ! in_array($column, (array) $this->getSortableProperty($model, 'sortableAs'), true)
-            && ! $this->isSortableRelation($model, $column)
-            && $this->columnExists($model, $column);
+        return ! $isCustom
+            && $this->columnExists($model, $column)
+            && ! $this->isRelationName($model, $column);
     }
 
     /**
@@ -244,6 +253,30 @@ class Sorter
         }
 
         return $this->isSupportedRelation($relation) ? $relation : null;
+    }
+
+    /**
+     * A name is a relation, and not a column, when it is a relation method and not a column of the table
+     * (a column may have a method of the same name, like an old style accessor).
+     */
+    protected function isRelationName(Model $model, string $name): bool
+    {
+        return $this->isSortableRelation($model, $name)
+            && ! in_array(strtolower($name), $this->getTableColumns($model), true);
+    }
+
+    /**
+     * Only an explicit 0 disables the limit, an invalid value uses the default.
+     */
+    protected function getMaxRelationDepth(): int
+    {
+        $depth = config('sortable.max_relation_depth', 3);
+
+        if (is_int($depth) && $depth >= 0) {
+            return $depth;
+        }
+
+        return (is_string($depth) && ctype_digit($depth)) ? (int) $depth : 3;
     }
 
     /**
@@ -313,23 +346,35 @@ class Sorter
         if (! empty($explodeResult)) {
             list($relationPath, $column) = $explodeResult;
 
-            // Every relation is checked before the first join, so an exception leaves the query untouched
+            // Every relation is resolved before the first join
             $joins = $this->resolveRelationPath($query, $relationPath);
 
-            $table = $query->getModel()->getTable();
+            $table   = $query->getModel()->getTable();
+            $related = $model;
+            $base    = $query->getQuery();
 
-            foreach ($joins as list($relation, , $relatedAlias, $fallbackAlias)) {
-                // The alias actually used (an existing join of another relation to the same table takes the fallback)
-                $table = $this->joinRelation($query, $relation, $table, $relatedAlias, $fallbackAlias);
+            // A join failing in the middle of the path must not leave the previous ones in the query
+            $snapshot = [$base->joins, $base->columns, $base->bindings['join'], $base->bindings['select']];
+
+            try {
+                foreach ($joins as list($relation, $relatedAlias, $fallbackAlias)) {
+                    // The alias actually used (an existing join of another relation to the same table takes the fallback)
+                    $table   = $this->joinRelation($query, $relation, $table, $relatedAlias, $fallbackAlias);
+                    $related = $relation->getRelated();
+                }
+            } catch (SortableException $e) {
+                list($base->joins, $base->columns, $base->bindings['join'], $base->bindings['select']) = $snapshot;
+
+                throw $e;
             }
 
-            $model = $relation->getRelated();
+            $model = $related;
         } else {
             $table = $model->getTable();
         }
 
         if ($this->hasCustomSortMethod($model, $column)) {
-            return $this->callCustomSortMethod($model, $column, $query, $direction);
+            return $this->callCustomSortMethod($model, $column, $query, $direction, $table);
         }
 
         if (in_array($column, (array) $this->getSortableProperty($model, 'sortableAs'), true)) {
@@ -342,21 +387,21 @@ class Sorter
     }
 
     /**
-     * Resolve the relations of a path like "author.company", with the alias of the parent and of the related table.
+     * Resolve the relations of a path like "author.company", with the preferred and the fallback alias of their table.
      *
      * @template TModel of Model
      *
      * @param  Builder<TModel>  $query
-     * @return non-empty-array<int, array{0: BelongsTo<Model, Model>|HasOne<Model, Model>|MorphOne<Model, Model>, 1: string, 2: string, 3: string}>
+     * @return non-empty-array<int, array{0: BelongsTo<Model, Model>|HasOne<Model, Model>|MorphOne<Model, Model>, 1: string, 2: string}>
      *
      * @throws SortableException
      */
     protected function resolveRelationPath(Builder $query, string $relationPath): array
     {
-        $names       = explode($this->getSeparator(), $relationPath);
-        $model       = $query->getModel();
-        $parentAlias = $model->getTable();
-        $joins       = [];
+        $names  = explode($this->getSeparator(), $relationPath);
+        $model  = $query->getModel();
+        $joins  = [];
+        $prefix = strlen($model->getConnection()->getTablePrefix());
 
         foreach ($names as $depth => $name) {
             $isFirst = ($depth === 0);
@@ -378,13 +423,12 @@ class Sorter
             // The first relation keeps its table name, deeper ones get an alias of their path
             // so the same table can be joined more than once (parent.parent, author.company and company...).
             // The fallback is used when another relation already joined the table under that name.
-            $pathAlias    = $this->getPathAlias(array_slice($names, 0, $depth + 1));
+            $pathAlias    = $this->getPathAlias(array_slice($names, 0, $depth + 1), $prefix);
             $relatedAlias = $isFirst ? $this->getRelatedTableAlias($relation) : $pathAlias;
 
-            $joins[] = [$relation, $parentAlias, $relatedAlias, $pathAlias];
+            $joins[] = [$relation, $relatedAlias, $pathAlias];
 
-            $model       = $relation->getRelated();
-            $parentAlias = $relatedAlias;
+            $model = $relation->getRelated();
         }
 
         return $joins;
@@ -423,19 +467,21 @@ class Sorter
     }
 
     /**
-     * The custom method is called in the model's scope, so it may be protected or private.
+     * The custom method is called in the model's scope, so it may be protected or private. It gets the query,
+     * the direction and the name (or alias) the model's table is available under in the query.
      *
      * @template TModel of Model
      *
      * @param  Builder<TModel>  $query
      * @return Builder<TModel>
      */
-    protected function callCustomSortMethod(Model $model, string $column, Builder $query, ?string $direction): Builder
+    protected function callCustomSortMethod(Model $model, string $column, Builder $query, ?string $direction, ?string $table = null): Builder
     {
         $method = Str::camel($column) . 'Sortable';
+        $table  = $table ?? $model->getTable();
 
-        $caller = function () use ($method, $query, $direction) {
-            return $this->{$method}($query, $direction);
+        $caller = function () use ($method, $query, $direction, $table) {
+            return $this->{$method}($query, $direction, $table);
         };
 
         return $caller->call($model);
@@ -473,10 +519,12 @@ class Sorter
      */
     protected function joinRelation(Builder $query, $relation, string $parentAlias, string $relatedAlias, string $fallbackAlias): string
     {
-        foreach (array_unique([$relatedAlias, $fallbackAlias]) as $alias) {
+        $uniqueAlias = 'sortable_' . substr(md5($parentAlias . '|' . $relatedAlias . '|' . $fallbackAlias), 0, 16);
+
+        foreach (array_unique([$relatedAlias, $fallbackAlias, $uniqueAlias]) as $alias) {
             list($joinTable, $parentKey, $relatedKey) = $this->describeJoin($relation, $parentAlias, $alias);
 
-            $existing = $this->findJoin($query, $joinTable);
+            $existing = $this->findJoin($query, $alias);
 
             if (is_null($existing)) {
                 $this->addJoin($query, $relation, $joinTable, $alias, $parentKey, $relatedKey);
@@ -484,12 +532,13 @@ class Sorter
                 return $alias;
             }
 
-            if ($this->joinHasKeys($existing, $parentKey, $relatedKey)) {
+            // The same table joined on the same keys is reused, anything else under that alias takes the next one
+            if ($existing->table === $joinTable && $this->joinHasKeys($existing, $parentKey, $relatedKey)) {
                 return $alias;
             }
         }
 
-        throw new SortableException();
+        throw new SortableException($fallbackAlias, 3);
     }
 
     /**
@@ -522,15 +571,40 @@ class Sorter
      *
      * @param  Builder<TModel>  $query
      */
-    protected function findJoin(Builder $query, string $joinTable): ?JoinClause
+    protected function findJoin(Builder $query, string $alias): ?JoinClause
     {
         foreach ((array) $query->getQuery()->joins as $join) {
-            if ($join instanceof JoinClause && $join->table === $joinTable) {
+            if ($join instanceof JoinClause && $this->getJoinAlias($query, $join->table) === $alias) {
                 return $join;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Name a joined table is available under: "contacts", "contacts as c", or the alias of a joinSub().
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @param  mixed  $table
+     */
+    protected function getJoinAlias(Builder $query, $table): ?string
+    {
+        if ($table instanceof Expression) {
+            $table = (string) $table->getValue($query->getQuery()->getGrammar());
+        }
+
+        if (! is_string($table)) {
+            return null;
+        }
+
+        if (preg_match('/\s+as\s+[`"\[]?([^`"\]\s]+)[`"\]]?\s*$/i', $table, $matches)) {
+            return $matches[1];
+        }
+
+        return trim($table, '`"[] ');
     }
 
     protected function joinHasKeys(JoinClause $join, string $parentKey, string $relatedKey): bool
@@ -582,19 +656,18 @@ class Sorter
      * (64 characters for MySQL, 63 for PostgreSQL).
      *
      * @param  array<int, string>  $names
+     * @param  int  $prefixLength  the connection's table prefix is added to the aliases too
      */
-    protected function getPathAlias(array $names): string
+    protected function getPathAlias(array $names, int $prefixLength = 0): string
     {
         $alias = 'sortable_' . implode('_', $names);
 
-        return (strlen($alias) > 60) ? 'sortable_' . substr(md5(implode('.', $names)), 0, 16) : $alias;
+        return (strlen($alias) + $prefixLength > 60) ? 'sortable_' . substr(md5(implode('.', $names)), 0, 16) : $alias;
     }
 
     protected function getSeparator(): string
     {
-        $separator = (string) config('sortable.relation_column_separator', '.');
-
-        return ($separator === '') ? '.' : $separator;
+        return SortableLink::getRelationSeparator();
     }
 
     /**
@@ -602,7 +675,9 @@ class Sorter
      */
     protected function getDefaultDirection(): string
     {
-        return (strtolower((string) config('sortable.default_direction', 'asc')) === 'desc') ? 'desc' : 'asc';
+        $direction = config('sortable.default_direction', 'asc');
+
+        return (is_string($direction) && strtolower($direction) === 'desc') ? 'desc' : 'asc';
     }
 
     /**
@@ -801,7 +876,10 @@ class Sorter
             // Keep the existing selects (withCount, aliases...) but avoid the related table overriding the parent columns,
             // plain columns of the parent table are qualified as they would be ambiguous once the table is joined
             // (columns of tables the app joined itself are left alone)
-            $parentColumns = $this->getTableColumns($query->getModel());
+            $plainColumns  = array_filter($columns, function ($column) {
+                return is_string($column) && preg_match('/^[A-Za-z0-9_]+$/', $column);
+            });
+            $parentColumns = empty($plainColumns) ? [] : $this->getTableColumns($query->getModel());
 
             $query->getQuery()->columns = array_map(function ($column) use ($parentTable, $parentColumns) {
                 if ($column === '*') {

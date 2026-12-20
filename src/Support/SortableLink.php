@@ -59,6 +59,16 @@ class SortableLink
     }
 
     /**
+     * Separator of "relation.column", "." when the config value is not usable.
+     */
+    public static function getRelationSeparator(): string
+    {
+        $separator = config('sortable.relation_column_separator', '.');
+
+        return (is_string($separator) && $separator !== '') ? $separator : '.';
+    }
+
+    /**
      * Explodes parameter if possible and returns array [relation, column], the relation may be
      * a path of nested relations ("author.company.name" gives ["author.company", "name"]).
      * Empty array is returned if explode could not run eg: separator was not found.
@@ -69,9 +79,9 @@ class SortableLink
      */
     public static function explodeSortParameter(string $parameter): array
     {
-        $separator = (string) config('sortable.relation_column_separator');
+        $separator = self::getRelationSeparator();
 
-        if ($separator !== '' && Str::contains($parameter, $separator)) {
+        if (Str::contains($parameter, $separator)) {
             $parts = explode($separator, $parameter);
 
             if (in_array('', $parts, true)) {

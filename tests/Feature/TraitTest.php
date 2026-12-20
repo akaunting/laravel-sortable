@@ -341,16 +341,6 @@ class TraitTest extends TestCase
     }
 
     /**
-     * Call protected/private method of a class.
-     *
-     * @param object &$object    Instantiated object that we will run method on.
-     * @param string $methodName Method name to call
-     * @param array  $parameters Array of parameters to pass into method.
-     *
-     * @return mixed Method return.
-     * @throws \ReflectionException
-     */
-    /**
      * Call a protected method of the Sorter of the given model.
      */
     protected function invokeMethod(Model $model, string $methodName, array $parameters = [])

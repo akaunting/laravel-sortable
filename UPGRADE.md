@@ -13,6 +13,13 @@
 - **Only the selected columns of the parent table are qualified** when a relation is joined.
 - **Attributes of `<x-sortablelink>` are no longer escaped twice.**
 - **An invalid `default_direction` config value falls back to `asc`.**
+- **`max_relation_depth` also applies to paths listed in `$sortable`.** Only `0` disables the limit, an invalid value uses `3`.
+- **A column is no longer treated as a relation** when the model has an untyped method of the same name, e.g. a `status` column next to a `status()` helper.
+- **Unusable relation paths are ignored instead of throwing**, e.g. a relation method throwing an exception. Relations of the default sorting in your code still throw a `SortableException`, `MorphTo` included.
+- **Custom `{column}Sortable()` methods of related models get the alias of the joined table** as third argument.
+- **Long aliases are hashed** (`sortable_{hash}`) to stay within the identifier limit of the database. When no alias can be used, a `SortableException` with code `3` is thrown and the query is left as it was.
+- **Models without `$sortable`** run one schema query per table and request to check the columns, as before; relations are now checked on the related table too.
+- **An empty `relation_column_separator` config value falls back to `.`**
 
 ## From 3.0 to 3.1
 

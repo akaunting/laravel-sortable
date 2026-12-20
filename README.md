@@ -96,8 +96,6 @@ public function index()
 You can set also default sorting field which will be applied when URL is empty.
 
 ```php
-$posts = $post->sortable(['author'])->paginate(10); // $post->orderBy('posts.author', 'asc')
-
 $posts = $post->sortable(['title'])->paginate(10); // $post->orderBy('posts.title', 'asc')
 
 $posts = $post->sortable(['title' => 'desc'])->paginate(10); // $post->orderBy('posts.title', 'desc')
@@ -218,9 +216,9 @@ Relations can be nested, each step must be a `HasOne`, `MorphOne` or `BelongsTo`
 @sortablelink('author.company.country.name', trans('general.country'))
 ```
 
-Every relation of the path is checked against the model it belongs to: `company` must be listed in the `$sortable` of `Author` (`'company'` or `'company.name'`), and `name` must be allowed by the `Company` model. Only the first relation can rely on a model without `$sortable`, so an allowed relation never opens every model reachable from it. Listing the whole path (`'author.company.name'`) in `Post::$sortable` allows only that path. Paths coming from the request have at most `max_relation_depth` relations (3 by default), the default sorting given in your code has no limit.
+Every relation of the path is checked against the model it belongs to: `company` must be listed in the `$sortable` of `Author` (`'company'` or `'company.name'`), and `name` must be allowed by the `Company` model. Only the first relation can rely on a model without `$sortable`, so an allowed relation never opens every model reachable from it. Listing the whole path (`'author.company.name'`) in `Post::$sortable` allows only that path. Paths coming from the request have at most `max_relation_depth` relations (3 by default), listed paths included; the default sorting given in your code has no limit.
 
-The tables joined after the first relation are aliased with their path, e.g. `sortable_author_company`. When two relations point to the same table (`customer` and `vendor` both to `contacts`), the second one is aliased with its name, e.g. `sortable_vendor`.
+The tables joined after the first relation are aliased with their path, e.g. `sortable_author_company`. When two relations point to the same table (`customer` and `vendor` both to `contacts`), the relation joined later is aliased with its name, e.g. `sortable_vendor`. If that alias is used too, a unique `sortable_{hash}` alias is picked.
 
 Sort values coming from the request that can't be used (unknown or unsupported relations, columns that are not allowed...) are ignored and the default sorting is applied.
 
@@ -251,6 +249,15 @@ class User extends Model
 ```
 
 The usage in `controller` and `view` remains the same.
+
+When the method belongs to a related model (`?sort=detail.address`), it gets the alias of the joined table as third argument, use it instead of the table name:
+
+```php
+public function addressSortable($query, $direction, $table = null)
+{
+    return $query->orderBy(($table ?? $this->getTable()) . '.address', $direction);
+}
+```
 
 ### Aliasing
 
