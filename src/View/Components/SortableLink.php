@@ -80,7 +80,10 @@ class SortableLink extends Component
             $attributes = $attributes->getAttributes();
         }
 
-        $attributes = (array) $attributes;
+        // Blade already escaped the attribute values written with {{ }}, the link escapes them again
+        $attributes = array_map(function ($value) {
+            return is_string($value) ? htmlspecialchars_decode($value, ENT_QUOTES) : $value;
+        }, (array) $attributes);
         $arguments = (array) $this->arguments;
 
         if (isset($attributes['class'], $arguments['class'])) {

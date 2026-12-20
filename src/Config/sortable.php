@@ -73,7 +73,10 @@ return [
     // Also applies if sorting parameters are invalid for example: 'sort' => 'name', 'direction' => ''
     'default_first_column'          => false,
 
-    // Join type: join vs leftJoin
+    // Join type: join, leftJoin or rightJoin
     'join_type'                     => 'leftJoin',
+
+    // Maximum number of relations in a sort path coming from the request (author.company.name is 2), 0 for no limit
+    'max_relation_depth'            => 3,
 
 ];

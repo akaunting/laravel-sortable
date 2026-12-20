@@ -51,6 +51,7 @@ You can change the column sorting settings of your app from `config/sortable.php
 | `default_direction_unsorted` | `asc` | Direction of the links of the columns the list is not sorted by |
 | `default_first_column` | `false` | Sort by the first column of `$sortable` when no sorting is requested |
 | `join_type` | `leftJoin` | Join used for relation sorting: `join`, `leftJoin` or `rightJoin` |
+| `max_relation_depth` | `3` | Maximum number of relations in a sort path coming from the request, `0` for no limit |
 
 Columns of the table can be sorted when a model has no `$sortable`, except the `$hidden` ones (and the ones missing from `$visible` when it is set). The table's columns are read from the database once per request.
 
@@ -154,7 +155,7 @@ Same as the directive, there is also a `blade` component for you to create sorta
 
 ### Sorting Relationships
 
-The package supports `HasOne`, `MorphOne` and `BelongsTo` relational sorting. Only real relation methods of the model are accepted, other methods are never called through the `relation.column` syntax:
+The package supports `HasOne`, `MorphOne` and `BelongsTo` relational sorting (not `MorphTo`, its related model depends on each row). Only real relation methods of the model are accepted, other methods are never called through the `relation.column` syntax:
 
 ```php
 class Post extends Model
@@ -188,7 +189,18 @@ class Post extends Model
 }
 ```
 
-The column itself is checked against the related model: it must be in the `$sortable` array of `Author`, or a non-hidden column of its table when `$sortable` is not defined there. When the parent model doesn't define `$sortable`, every supported relation can be sorted the same way.
+The column itself is checked against the related model: it must be in the `$sortable` array of `Author`, or a non-hidden column of its table when `$sortable` is not defined there, and not a relation name. A custom `{column}Sortable()` method or a `$sortableAs` alias of the related model is only used from the request when the whole path (`'author.name'`) is listed.
+
+When the parent model doesn't define `$sortable`, its relations can be sorted from the request the same way, but only the ones declaring their return type, so no other method of the model is ever called:
+
+```php
+public function author(): BelongsTo
+{
+    return $this->belongsTo(Author::class);
+}
+```
+
+Relations without return type still work when they are listed in `$sortable`, or in the default sorting given to `sortable()` in your code.
 
 And you can use the relation in views:
 
@@ -206,7 +218,9 @@ Relations can be nested, each step must be a `HasOne`, `MorphOne` or `BelongsTo`
 @sortablelink('author.company.country.name', trans('general.country'))
 ```
 
-Every relation of the path is checked against the model it belongs to, the same way as above: `company` must be allowed by `Author` (`'company'` or `'company.name'` in its `$sortable`, or no `$sortable` at all), and `name` by the `Company` model. Listing the whole path (`'author.company.name'`) in `Post::$sortable` allows only that path. The tables joined after the first relation are aliased with their path, e.g. `sortable_author_company`.
+Every relation of the path is checked against the model it belongs to: `company` must be listed in the `$sortable` of `Author` (`'company'` or `'company.name'`), and `name` must be allowed by the `Company` model. Only the first relation can rely on a model without `$sortable`, so an allowed relation never opens every model reachable from it. Listing the whole path (`'author.company.name'`) in `Post::$sortable` allows only that path. Paths coming from the request have at most `max_relation_depth` relations (3 by default), the default sorting given in your code has no limit.
+
+The tables joined after the first relation are aliased with their path, e.g. `sortable_author_company`. When two relations point to the same table (`customer` and `vendor` both to `contacts`), the second one is aliased with its name, e.g. `sortable_vendor`.
 
 Sort values coming from the request that can't be used (unknown or unsupported relations, columns that are not allowed...) are ignored and the default sorting is applied.
 

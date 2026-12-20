@@ -76,16 +76,65 @@ class NestedAndMultiSortingTest extends TestCase
         $this->assertSame(['n2', 'n1', 'n3'], $titles);
     }
 
-    public function testThreeLevelsOfRelationsCanBeSorted(): void
+    public function testThreeLevelsOfRelationsCanBeSortedInCode(): void
     {
-        // Publisher has no $sortable, so its "country" relation is allowed by the schema fallback
-        Request::replace(['sort' => 'author.publisher.country.name', 'direction' => 'asc']);
-
-        $query = Novel::query()->sortable()->orderBy('novels.id');
+        $query = Novel::query()->sortable(['author.publisher.country.name' => 'asc'])->orderBy('novels.id');
 
         $this->assertSame(['n1', 'n3', 'n2'], $query->pluck('title')->all());
         $this->assertCount(3, $query->getQuery()->joins);
         $this->assertStringContainsString('order by "sortable_author_publisher_country"."name" asc', $query->toSql());
+    }
+
+    public function testRelationsAfterTheFirstMustBeListedFromTheRequest(): void
+    {
+        // Publisher has no $sortable: its "country" relation is not allowed after the first relation,
+        // otherwise every model reachable from an allowed relation could be sorted
+        Request::replace(['sort' => 'author.publisher.country.name', 'direction' => 'asc']);
+
+        $this->assertNull(Novel::query()->sortable()->getQuery()->orders);
+    }
+
+    public function testRequestPathDepthIsLimited(): void
+    {
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            protected $table = 'novels';
+
+            public $sortable = ['author.publisher.name'];
+
+            public function author()
+            {
+                return $this->belongsTo(Author::class);
+            }
+        };
+
+        config()->set('sortable.max_relation_depth', 1);
+
+        Request::replace(['sort' => 'author.publisher.name', 'direction' => 'asc']);
+        $this->assertNull($model->newQuery()->sortable()->getQuery()->orders);
+
+        config()->set('sortable.max_relation_depth', 2);
+        $this->assertNotNull($model->newQuery()->sortable()->getQuery()->orders);
+
+        // A long self referencing path is refused before anything is built
+        config()->set('sortable.max_relation_depth', 3);
+        Request::replace(['sort' => str_repeat('parent.', 70) . 'name', 'direction' => 'asc']);
+        $this->assertNull(Node::query()->sortable()->getQuery()->orders);
+    }
+
+    public function testLongAliasesAreHashed(): void
+    {
+        $sql = Node::query()->sortable([str_repeat('parent.', 9) . 'name' => 'asc'])->toSql();
+
+        preg_match_all('/as "(sortable_[^"]+)"/', $sql, $matches);
+
+        $this->assertCount(9, array_unique($matches[1]));
+
+        foreach ($matches[1] as $alias) {
+            $this->assertLessThanOrEqual(60, strlen($alias));
+        }
     }
 
     public function testEveryRelationOfThePathIsCheckedAgainstItsModel(): void

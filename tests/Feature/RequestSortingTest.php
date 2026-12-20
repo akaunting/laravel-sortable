@@ -77,13 +77,46 @@ class RequestSortingTest extends TestCase
         $this->assertNull(Book::query()->sortable()->getQuery()->orders);
     }
 
-    public function testRelationCanBeSortedWithTheSchemaFallback(): void
+    public function testTypedRelationCanBeSortedWithTheSchemaFallback(): void
     {
         Request::replace(['sort' => 'writer.name', 'direction' => 'desc']);
 
         $titles = Article::query()->sortable()->pluck('title')->all();
 
         $this->assertSame(['article by cem', 'article by bea', 'article by ada'], $titles);
+    }
+
+    public function testMethodsWithoutRelationReturnTypeAreNeverCalledFromTheRequest(): void
+    {
+        Article::$calls = [];
+
+        foreach (['markRead.name', 'writerName.name', 'untypedWriter.name'] as $value) {
+            Request::replace(['sort' => $value, 'direction' => 'asc']);
+
+            $this->assertNull(Article::query()->sortable()->getQuery()->orders, $value);
+            $this->assertCount(3, Article::query()->sortable()->get(), $value);
+        }
+
+        $this->assertSame([], Article::$calls);
+    }
+
+    public function testUntypedRelationCanStillBeSortedInCode(): void
+    {
+        $titles = Article::query()->sortable(['untypedWriter.name' => 'desc'])->pluck('title')->all();
+
+        $this->assertSame(['article by cem', 'article by bea', 'article by ada'], $titles);
+    }
+
+    public function testRelationNameAsTheColumnOfTheRelatedModelIsIgnored(): void
+    {
+        // "books" is a relation of Writer (and in its $sortable), not a column
+        Request::replace(['sort' => 'writer.books', 'direction' => 'asc']);
+        $this->assertNull(Book::query()->sortable()->getQuery()->orders);
+
+        // $sortableAs aliases of the related model need the explicit path too
+        Request::replace(['sort' => 'writer.books_count', 'direction' => 'asc']);
+        $this->assertNull(Book::query()->sortable()->getQuery()->orders);
+        $this->assertCount(4, Book::query()->sortable()->get());
     }
 
     public function testSortableAsCanBeSortedFromTheRequest(): void

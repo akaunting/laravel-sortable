@@ -1,5 +1,19 @@
 # Upgrade Guide
 
+## From 3.1.0 to 3.1.1
+
+3.1.1 is a security release, update as soon as possible. Check the points below if you sort by relations from the request.
+
+- **Relations of a model without `$sortable` need a return type to be sorted from the request.** `public function author(): BelongsTo`. Before, any public method without parameters could be called through `?sort=method.column`. Relations without return type still work when listed in `$sortable` or used in the default sorting of your code.
+- **Relations after the first one must be listed.** `?sort=author.company.name` needs `'company'` (or `'company.name'`) in the `$sortable` of the `Author` model, or the whole path in the first model's `$sortable`. A model without `$sortable` no longer allows the next relation.
+- **Request paths have at most 3 relations** by default, see the new `max_relation_depth` config.
+- **The column of a relation path is checked from the request:** a relation name of the related model is ignored, and its custom `{column}Sortable()` methods and `$sortableAs` aliases are only used when the whole path is listed in `$sortable`.
+- **`MorphTo` relations are not supported**, they produced an invalid join.
+- **Two relations to the same table get their own join**, the second one is aliased with its name (`sortable_vendor`). An existing join of the same table on other keys (yours or another relation's) is no longer reused.
+- **Only the selected columns of the parent table are qualified** when a relation is joined.
+- **Attributes of `<x-sortablelink>` are no longer escaped twice.**
+- **An invalid `default_direction` config value falls back to `asc`.**
+
 ## From 3.0 to 3.1
 
 No change is required for the documented usage. Check the points below if you relied on the old behavior.
