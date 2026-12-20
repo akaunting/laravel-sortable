@@ -105,17 +105,22 @@ trait Sortable
 
             $query = $this->queryJoinBuilder($query, $relation);
             $model = $relation->getRelated();
+            $table = $this->getRelatedTableAlias($relation);
+        } else {
+            $table = $model->getTable();
         }
 
-        if (method_exists($model, Str::camel($column) . 'Sortable')) {
-            return call_user_func_array([$model, Str::camel($column) . 'Sortable'], [$query, $direction]);
+        $method = Str::camel($column) . 'Sortable';
+
+        // The package's own methods (scopeSortable...) must never be reached through a column name
+        if (method_exists($model, $method) && ! method_exists(__TRAIT__, $method)) {
+            return call_user_func_array([$model, $method], [$query, $direction]);
         }
 
-        if (isset($model->sortableAs) && in_array($column, (array) $model->sortableAs, true)) {
+        if (in_array($column, (array) $this->getSortableProperty($model, 'sortableAs'), true)) {
             $query = $query->orderBy($column, $direction);
         } elseif ($this->columnExists($model, $column)) {
-            $column = $model->getTable() . '.' . $column;
-            $query  = $query->orderBy($column, $direction);
+            $query = $query->orderBy($table . '.' . $column, $direction);
         }
 
         return $query;
@@ -145,26 +150,64 @@ trait Sortable
      */
     private function queryJoinBuilder(Builder $query, $relation): Builder
     {
-        $relatedTable = $relation->getRelated()->getTable();
+        $related      = $relation->getRelated();
+        $relatedTable = $related->getTable();
+        $relatedAlias = $this->getRelatedTableAlias($relation);
         $parentTable  = $relation->getParent()->getTable();
 
-        if ($parentTable === $relatedTable) {
-            $query       = $query->from($parentTable . ' as parent_' . $parentTable);
-            $parentTable = 'parent_' . $parentTable;
-            $relation->getParent()->setTable($parentTable);
-        }
-
         if ($relation instanceof HasOne || $relation instanceof MorphOne) {
-            $relatedPrimaryKey = $relation->getQualifiedForeignKeyName();
-            $parentPrimaryKey  = $relation->getQualifiedParentKeyName();
+            $relatedKey = $relatedAlias . '.' . $relation->getForeignKeyName();
+            $parentKey  = $relation->getQualifiedParentKeyName();
         } elseif ($relation instanceof BelongsTo) {
-            $relatedPrimaryKey = $relation->getQualifiedOwnerKeyName();
-            $parentPrimaryKey  = $relation->getQualifiedForeignKeyName();
+            $relatedKey = $relatedAlias . '.' . $relation->getOwnerKeyName();
+            $parentKey  = $relation->getQualifiedForeignKeyName();
         } else {
             throw new SortableException(get_class($relation), 2);
         }
 
-        return $this->formJoin($query, $parentTable, $relatedTable, $parentPrimaryKey, $relatedPrimaryKey);
+        $joinTable = ($relatedAlias === $relatedTable) ? $relatedTable : $relatedTable . ' as ' . $relatedAlias;
+
+        $constraints = function ($join) use ($relation, $related, $relatedAlias, $parentKey, $relatedKey) {
+            $join->on($parentKey, '=', $relatedKey);
+
+            // Only join the morph type of the parent, not the rows of other models with the same id
+            if ($relation instanceof MorphOne) {
+                $join->where($relatedAlias . '.' . $relation->getMorphType(), '=', $relation->getMorphClass());
+            }
+
+            // Soft deleted related rows must not affect the order or duplicate the parent rows
+            if (method_exists($related, 'getDeletedAtColumn')) {
+                $join->whereNull($relatedAlias . '.' . $related->getDeletedAtColumn());
+            }
+        };
+
+        return $this->formJoin($query, $parentTable, $joinTable, $constraints);
+    }
+
+    /**
+     * The joined table gets an alias when the relation points to the same table (parent, children...),
+     * the base table keeps its name so global scopes (company, soft deletes...) still apply to it.
+     */
+    private function getRelatedTableAlias($relation): string
+    {
+        $relatedTable = $relation->getRelated()->getTable();
+
+        return ($relatedTable === $relation->getParent()->getTable()) ? 'sortable_' . $relatedTable : $relatedTable;
+    }
+
+    /**
+     * Read the allowlist properties ($sortable, $sortableAs) whatever their visibility is.
+     * A protected property of another model is invisible from here and would silently be ignored.
+     *
+     * @return array|null
+     */
+    private function getSortableProperty(Model $model, string $property)
+    {
+        $reader = function () use ($property) {
+            return property_exists($this, $property) ? $this->{$property} : null;
+        };
+
+        return $reader->call($model);
     }
 
     private function isSupportedRelation($relation): bool
@@ -232,13 +275,24 @@ trait Sortable
             return false;
         }
 
-        if (isset($model->sortable)) {
-            return in_array($column, (array) $model->sortable, true);
+        $sortable = $this->getSortableProperty($model, 'sortable');
+
+        if (! is_null($sortable)) {
+            return in_array($column, (array) $sortable, true);
         }
 
         // Never allow sorting by hidden columns (password, tokens...) through the schema fallback,
         // the order of the results would leak information about their values.
-        if (in_array($column, $model->getHidden(), true)) {
+        // Column names are case insensitive in the database, so compare them the same way.
+        $lowerColumn = strtolower($column);
+
+        if (in_array($lowerColumn, array_map('strtolower', $model->getHidden()), true)) {
+            return false;
+        }
+
+        $visible = $model->getVisible();
+
+        if (! empty($visible) && ! in_array($lowerColumn, array_map('strtolower', $visible), true)) {
             return false;
         }
 
@@ -268,15 +322,14 @@ trait Sortable
     }
 
     /**
-     * @param Builder $query
-     * @param string  $parentTable
-     * @param string  $relatedTable
-     * @param string  $parentPrimaryKey
-     * @param string  $relatedPrimaryKey
+     * @param Builder  $query
+     * @param string   $parentTable
+     * @param string   $joinTable
+     * @param \Closure $constraints
      *
      * @return Builder
      */
-    private function formJoin($query, $parentTable, $relatedTable, $parentPrimaryKey, $relatedPrimaryKey)
+    private function formJoin($query, $parentTable, $joinTable, $constraints)
     {
         $joinType = config('sortable.join_type', 'leftJoin');
 
@@ -295,6 +348,6 @@ trait Sortable
             }, $columns);
         }
 
-        return $query->{$joinType}($relatedTable, $parentPrimaryKey, '=', $relatedPrimaryKey);
+        return $query->{$joinType}($joinTable, $constraints);
     }
 }

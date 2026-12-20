@@ -156,7 +156,7 @@ And you can use the relation in views:
 @sortablelink('author.name', trans('general.author'))
 ```
 
-> **Note**: In case there is a self-referencing model (like comments, categories etc.); parent table will be aliased with `parent_` string.
+> **Note**: In case there is a self-referencing model (like comments, categories etc.); the joined table will be aliased with the `sortable_` prefix (e.g. `sortable_categories`), the base table keeps its name so global scopes still apply to it. `MorphOne` joins only match the parent's morph type and soft deleted related rows are not joined.
 
 ### Advanced Relation
 
