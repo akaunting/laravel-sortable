@@ -77,7 +77,7 @@ class Post extends Model
 }
 ```
 
-If you don't define the `$sortable` array, the `Schema::hasColumn()` function is used which runs an extra database query. In that case the columns listed in the model's `$hidden` array (`password`, `remember_token` etc.) can never be used for sorting. Defining `$sortable` is still the recommended and safest way.
+If you don't define the `$sortable` array, the columns of the table are read from the database (once per request). In that case the columns listed in the model's `$hidden` array (`password`, `remember_token` etc.) can never be used for sorting. Defining `$sortable` is still the recommended and safest way.
 
 ### Scope
 
@@ -100,6 +100,21 @@ $posts = $post->sortable(['author'])->paginate(10); // $post->orderBy('posts.aut
 $posts = $post->sortable(['title'])->paginate(10); // $post->orderBy('posts.title', 'asc')
 
 $posts = $post->sortable(['title' => 'desc'])->paginate(10); // $post->orderBy('posts.title', 'desc')
+```
+
+Several columns can be given, they are applied in order:
+
+```php
+$posts = $post->sortable(['published_at' => 'desc', 'title'])->paginate(10);
+// $post->orderBy('posts.published_at', 'desc')->orderBy('posts.title', 'asc')
+```
+
+When the user sorts by a column with a link, that column comes first and the default columns are kept as tie-breakers, so the rows with the same value keep a stable order between pages:
+
+```php
+// ?sort=author.name&direction=asc
+$posts = $post->sortable(['published_at' => 'desc', 'id' => 'desc'])->paginate(10);
+// order by authors.name asc, posts.published_at desc, posts.id desc
 ```
 
 ### Blade Directive
@@ -183,6 +198,15 @@ And you can use the relation in views:
 @sortablelink('title', trans('general.title'))
 @sortablelink('author.name', trans('general.author'))
 ```
+
+Relations can be nested, each step must be a `HasOne`, `MorphOne` or `BelongsTo` relation:
+
+```blade
+@sortablelink('author.company.name', trans('general.company'))
+@sortablelink('author.company.country.name', trans('general.country'))
+```
+
+Every relation of the path is checked against the model it belongs to, the same way as above: `company` must be allowed by `Author` (`'company'` or `'company.name'` in its `$sortable`, or no `$sortable` at all), and `name` by the `Company` model. Listing the whole path (`'author.company.name'`) in `Post::$sortable` allows only that path. The tables joined after the first relation are aliased with their path, e.g. `sortable_author_company`.
 
 Sort values coming from the request that can't be used (unknown or unsupported relations, columns that are not allowed...) are ignored and the default sorting is applied.
 

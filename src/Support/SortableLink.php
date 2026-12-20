@@ -59,7 +59,8 @@ class SortableLink
     }
 
     /**
-     * Explodes parameter if possible and returns array [column, relation]
+     * Explodes parameter if possible and returns array [relation, column], the relation may be
+     * a path of nested relations ("author.company.name" gives ["author.company", "name"]).
      * Empty array is returned if explode could not run eg: separator was not found.
      *
      * @return array<int, string>
@@ -68,16 +69,18 @@ class SortableLink
      */
     public static function explodeSortParameter(string $parameter): array
     {
-        $separator = config('sortable.relation_column_separator');
+        $separator = (string) config('sortable.relation_column_separator');
 
-        if (Str::contains($parameter, $separator)) {
-            $oneToOneSort = explode($separator, $parameter);
+        if ($separator !== '' && Str::contains($parameter, $separator)) {
+            $parts = explode($separator, $parameter);
 
-            if (count($oneToOneSort) !== 2) {
+            if (in_array('', $parts, true)) {
                 throw new SortableException();
             }
 
-            return $oneToOneSort;
+            $column = array_pop($parts);
+
+            return [implode($separator, $parts), $column];
         }
 
         return [];

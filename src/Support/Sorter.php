@@ -39,6 +39,9 @@ class Sorter
     }
 
     /**
+     * Sort by the column of the request when it is usable, the default columns are then added as tie-breakers.
+     * Without a usable request, every default column is applied in order.
+     *
      * @template TModel of Model
      *
      * @param  Builder<TModel>  $query
@@ -49,6 +52,12 @@ class Sorter
      */
     public function apply(Builder $query, $defaultParameters = null): Builder
     {
+        if (is_null($defaultParameters)) {
+            $defaultParameters = $this->getDefaultSortable();
+        }
+
+        $defaultSortList = $this->formatToSortList($defaultParameters);
+
         $sort      = request()->input('sort');
         $direction = request()->input('direction');
 
@@ -60,26 +69,56 @@ class Sorter
             && $merged !== ['sort' => $sort, 'direction' => $direction]
             && $this->isRequestSortable($sort)) {
             try {
-                return $this->queryOrderBuilder($query, ['sort' => $sort, 'direction' => $direction]);
+                $query = $this->queryOrderBuilder($query, ['sort' => $sort, 'direction' => $direction]);
+
+                return $this->applyTieBreakers($query, $defaultSortList, $sort);
             } catch (SortableException $e) {
                 // An unusable sort coming from the request (unsupported relation...) must not break the page,
-                // the query is untouched at this point so the default sorting is applied instead
+                // relations are checked before anything is joined, so the query is untouched at this point
+                // and the default sorting is applied instead
             }
         }
 
-        if (is_null($defaultParameters)) {
-            $defaultParameters = $this->getDefaultSortable();
+        if (empty($defaultSortList)) {
+            return $query;
         }
 
-        if (! is_null($defaultParameters)) {
-            $defaultSortArray = $this->formatToParameters($defaultParameters);
+        // The first default column is shown as the active one by the links
+        if (config('sortable.allow_request_modification', true)) {
+            request()->merge($defaultSortList[0]);
+            request()->attributes->set('sortable.merged', $defaultSortList[0]);
+        }
 
-            if (config('sortable.allow_request_modification', true) && ! empty($defaultSortArray)) {
-                request()->merge($defaultSortArray);
-                request()->attributes->set('sortable.merged', $defaultSortArray);
+        foreach ($defaultSortList as $sortParameters) {
+            $query = $this->queryOrderBuilder($query, $sortParameters);
+        }
+
+        return $query;
+    }
+
+    /**
+     * The default columns keep a stable order between the rows having the same value in the requested column.
+     * They are set by the developer but were not used with a request sort before, so an unusable one is skipped
+     * instead of breaking the page.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @param  array<int, array{sort: mixed, direction: mixed}>  $defaultSortList
+     * @return Builder<TModel>
+     */
+    protected function applyTieBreakers(Builder $query, array $defaultSortList, string $requestSort): Builder
+    {
+        foreach ($defaultSortList as $sortParameters) {
+            if ($sortParameters['sort'] === $requestSort) {
+                continue;
             }
 
-            return $this->queryOrderBuilder($query, $defaultSortArray);
+            try {
+                $query = $this->queryOrderBuilder($query, $sortParameters);
+            } catch (SortableException $e) {
+                continue;
+            }
         }
 
         return $query;
@@ -120,19 +159,60 @@ class Sorter
             return ! $this->isSortableRelation($this->model, $sort);
         }
 
-        list($relationName, $column) = $explodeResult;
+        list($relationPath, $column) = $explodeResult;
 
-        if ($relationName === '' || $column === '') {
-            return false;
+        return $this->isRelationPathAllowed($this->model, $relationPath, $column);
+    }
+
+    /**
+     * Each relation of the path is checked against the model it belongs to: it is allowed when the rest of
+     * the path ("company.name") or the relation itself ("company") is in that model's $sortable, or when
+     * the model has no $sortable and it is a relation method. The column is checked when sorting.
+     */
+    protected function isRelationPathAllowed(Model $model, string $relationPath, string $column): bool
+    {
+        $separator = (string) config('sortable.relation_column_separator');
+        $names     = explode($separator, $relationPath);
+        $last      = count($names) - 1;
+
+        foreach ($names as $index => $name) {
+            $path     = implode($separator, array_merge(array_slice($names, $index), [$column]));
+            $sortable = $this->getSortableProperty($model, 'sortable');
+
+            if (! is_null($sortable)) {
+                if (in_array($path, (array) $sortable, true)) {
+                    return true;
+                }
+
+                if (! in_array($name, (array) $sortable, true)) {
+                    return false;
+                }
+            } elseif (! $this->isSortableRelation($model, $name)) {
+                return false;
+            }
+
+            if ($index === $last) {
+                return true;
+            }
+
+            if (! $this->isSortableRelation($model, $name)) {
+                return false;
+            }
+
+            try {
+                $relation = $model->newModelQuery()->getRelation($name);
+            } catch (BadMethodCallException|RelationNotFoundException $e) {
+                return false;
+            }
+
+            if (! $this->isSupportedRelation($relation)) {
+                return false;
+            }
+
+            $model = $relation->getRelated();
         }
 
-        $sortable = $this->getSortableProperty($this->model, 'sortable');
-
-        if (! is_null($sortable)) {
-            return in_array($sort, (array) $sortable, true) || in_array($relationName, (array) $sortable, true);
-        }
-
-        return $this->isSortableRelation($this->model, $relationName);
+        return false;
     }
 
     /**
@@ -174,26 +254,17 @@ class Sorter
 
         $explodeResult = SortableLink::explodeSortParameter($column);
         if (! empty($explodeResult)) {
-            $relationName = $explodeResult[0];
-            $column       = $explodeResult[1];
+            list($relationPath, $column) = $explodeResult;
 
-            if (! $this->isSortableRelation($query->getModel(), $relationName)) {
-                throw new SortableException($relationName, 1);
+            // Every relation is checked before the first join, so an exception leaves the query untouched
+            $joins = $this->resolveRelationPath($query, $relationPath);
+
+            foreach ($joins as list($relation, $parentAlias, $relatedAlias)) {
+                $query = $this->queryJoinBuilder($query, $relation, $parentAlias, $relatedAlias);
             }
 
-            try {
-                $relation = $query->getRelation($relationName);
-            } catch (BadMethodCallException|RelationNotFoundException $e) {
-                throw new SortableException($relationName, 1, $e);
-            }
-
-            if (! $this->isSupportedRelation($relation)) {
-                throw new SortableException($relationName, 2);
-            }
-
-            $query = $this->queryJoinBuilder($query, $relation);
+            list($relation, , $table) = end($joins);
             $model = $relation->getRelated();
-            $table = $this->getRelatedTableAlias($relation);
         } else {
             $table = $model->getTable();
         }
@@ -209,6 +280,55 @@ class Sorter
         }
 
         return $query;
+    }
+
+    /**
+     * Resolve the relations of a path like "author.company", with the alias of the parent and of the related table.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $query
+     * @return non-empty-array<int, array{0: BelongsTo<Model, Model>|HasOne<Model, Model>|MorphOne<Model, Model>, 1: string, 2: string}>
+     *
+     * @throws SortableException
+     */
+    protected function resolveRelationPath(Builder $query, string $relationPath): array
+    {
+        $names       = explode((string) config('sortable.relation_column_separator'), $relationPath);
+        $model       = $query->getModel();
+        $parentAlias = $model->getTable();
+        $joins       = [];
+
+        foreach ($names as $depth => $name) {
+            $isFirst = ($depth === 0);
+
+            if (! $this->isSortableRelation($model, $name)) {
+                throw new SortableException($name, 1);
+            }
+
+            try {
+                $relation = $model->newModelQuery()->getRelation($name);
+            } catch (BadMethodCallException|RelationNotFoundException $e) {
+                throw new SortableException($name, 1, $e);
+            }
+
+            if (! $this->isSupportedRelation($relation)) {
+                throw new SortableException($name, 2);
+            }
+
+            // The first relation keeps its table name, deeper ones get an alias of their path
+            // so the same table can be joined more than once (parent.parent, author.company and company...)
+            $relatedAlias = $isFirst
+                ? $this->getRelatedTableAlias($relation)
+                : 'sortable_' . implode('_', array_slice($names, 0, $depth + 1));
+
+            $joins[] = [$relation, $parentAlias, $relatedAlias];
+
+            $model       = $relation->getRelated();
+            $parentAlias = $relatedAlias;
+        }
+
+        return $joins;
     }
 
     /**
@@ -271,19 +391,19 @@ class Sorter
      *
      * @throws SortableException
      */
-    protected function queryJoinBuilder(Builder $query, $relation): Builder
+    protected function queryJoinBuilder(Builder $query, $relation, ?string $parentAlias = null, ?string $relatedAlias = null): Builder
     {
         $related      = $relation->getRelated();
         $relatedTable = $related->getTable();
-        $relatedAlias = $this->getRelatedTableAlias($relation);
-        $parentTable  = $relation->getParent()->getTable();
+        $relatedAlias = $relatedAlias ?? $this->getRelatedTableAlias($relation);
+        $parentAlias  = $parentAlias ?? $relation->getParent()->getTable();
 
         if ($relation instanceof HasOne || $relation instanceof MorphOne) {
             $relatedKey = $relatedAlias . '.' . $relation->getForeignKeyName();
-            $parentKey  = $relation->getQualifiedParentKeyName();
+            $parentKey  = $parentAlias . '.' . $relation->getLocalKeyName();
         } elseif ($relation instanceof BelongsTo) {
             $relatedKey = $relatedAlias . '.' . $relation->getOwnerKeyName();
-            $parentKey  = $relation->getQualifiedForeignKeyName();
+            $parentKey  = $parentAlias . '.' . $relation->getForeignKeyName();
         } else {
             throw new SortableException(get_class($relation), 2);
         }
@@ -311,7 +431,7 @@ class Sorter
             }
         };
 
-        return $this->formJoin($query, $parentTable, $joinTable, $constraints);
+        return $this->formJoin($query, $query->getModel()->getTable(), $joinTable, $constraints);
     }
 
     /**
@@ -459,10 +579,12 @@ class Sorter
     }
 
     /**
-     * @param  array<int|string, string>|string  $array
-     * @return array<string, mixed>
+     * Default sorting as a list of columns: 'name', ['name', 'id'], ['name' => 'asc', 'id' => 'desc']...
+     *
+     * @param  array<int|string, string>|string|null  $array
+     * @return array<int, array{sort: mixed, direction: mixed}>
      */
-    protected function formatToParameters($array): array
+    protected function formatToSortList($array): array
     {
         if (empty($array)) {
             return [];
@@ -471,12 +593,18 @@ class Sorter
         $defaultDirection = config('sortable.default_direction', 'asc');
 
         if (is_string($array)) {
-            return ['sort' => $array, 'direction' => $defaultDirection];
+            return [['sort' => $array, 'direction' => $defaultDirection]];
         }
 
-        return (key($array) === 0)
-                ? ['sort' => $array[0], 'direction' => $defaultDirection]
-                : ['sort' => key($array), 'direction' => reset($array)];
+        $list = [];
+
+        foreach ((array) $array as $key => $value) {
+            $list[] = is_int($key)
+                ? ['sort' => $value, 'direction' => $defaultDirection]
+                : ['sort' => $key, 'direction' => $value];
+        }
+
+        return $list;
     }
 
     /**

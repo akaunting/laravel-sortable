@@ -314,6 +314,21 @@ class LinkTest extends TestCase
         $resultArray   = SortableLink::explodeSortParameter($sortParameter);
         $expected      = [];
         $this->assertEquals($expected, $resultArray);
+
+        // Nested relations: the relation path and the column
+        $resultArray = SortableLink::explodeSortParameter('author.publisher.name');
+        $this->assertEquals(['author.publisher', 'name'], $resultArray);
+    }
+
+    public function testNestedRelationLink(): void
+    {
+        Request::replace(['sort' => 'author.publisher.name', 'direction' => 'asc']);
+
+        $link = SortableLink::render(['author.publisher.name']);
+
+        $this->assertStringContainsString('sort=author.publisher.name&amp;direction=desc', $link);
+        $this->assertStringContainsString('>Name', $link);
+        $this->assertStringContainsString('-asc', $link);
     }
 
     public function testGetOneToOneSortThrowsException(): void
@@ -322,5 +337,12 @@ class LinkTest extends TestCase
         $this->expectExceptionCode(0);
         $sortParameter = 'relation-name..column';
         SortableLink::explodeSortParameter($sortParameter);
+    }
+
+    public function testNestedSortParameterWithAnEmptyPartThrowsException(): void
+    {
+        $this->expectException('\Exception');
+        $this->expectExceptionCode(0);
+        SortableLink::explodeSortParameter('author.publisher.');
     }
 }

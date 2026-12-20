@@ -10,6 +10,8 @@ No change is required for the documented usage. Check the points below if you re
 - **Relations can be sorted from the request.** `?sort=author.name` works when `author` or `author.name` is in `$sortable`, or when the model has no `$sortable`. The column is checked against the related model's `$sortable` (or its columns).
 - **`$sortableAs` aliases can be sorted from the request.**
 - **HTML attributes of `<x-sortablelink>`** (`class`, `rel`...) are added to the link.
+- **Every default column is applied.** `sortable(['name' => 'asc', 'id' => 'desc'])` used only `name` before, now it orders by both. With a sort in the request, the default columns are added after it as tie-breakers, they were ignored before. Only the order of the rows with the same value in the requested column changes, but a relation in the defaults now adds its join to those queries too.
+- **Nested relations** like `author.company.name` can be sorted. They were rejected before.
 
 ## 3.0.2 and 2.0.4
 

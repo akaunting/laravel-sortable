@@ -309,37 +309,35 @@ class TraitTest extends TestCase
         $this->assertEquals($expected, $resultArray);
     }
 
-    public function testFormatToParameters(): void
+    public function testFormatToSortList(): void
     {
-        $array       = [];
-        $resultArray = $this->invokeMethod($this->user, 'formatToParameters', [$array]);
-        $expected    = [];
-        $this->assertEquals($expected, $resultArray);
+        $this->assertSame([], $this->invokeMethod($this->user, 'formatToSortList', [[]]));
+        $this->assertSame([], $this->invokeMethod($this->user, 'formatToSortList', [null]));
 
-        $array       = null;
-        $resultArray = $this->invokeMethod($this->user, 'formatToParameters', [$array]);
-        $expected    = [];
-        $this->assertEquals($expected, $resultArray);
+        $this->assertSame(
+            [['sort' => 'foo', 'direction' => $this->direction]],
+            $this->invokeMethod($this->user, 'formatToSortList', ['foo'])
+        );
 
-        $array       = 'foo';
-        $resultArray = $this->invokeMethod($this->user, 'formatToParameters', [$array]);
-        $expected    = ['sort' => 'foo', 'direction' => $this->direction];
-        $this->assertEquals($expected, $resultArray);
+        $this->assertSame(
+            [['sort' => 'foo', 'direction' => $this->direction]],
+            $this->invokeMethod($this->user, 'formatToSortList', [['foo']])
+        );
 
-        $array       = ['foo'];
-        $resultArray = $this->invokeMethod($this->user, 'formatToParameters', [$array]);
-        $expected    = ['sort' => 'foo', 'direction' => $this->direction];
-        $this->assertEquals($expected, $resultArray);
+        $this->assertSame(
+            [['sort' => 'foo', 'direction' => 'desc']],
+            $this->invokeMethod($this->user, 'formatToSortList', [['foo' => 'desc']])
+        );
 
-        $array       = ['foo' => 'desc'];
-        $resultArray = $this->invokeMethod($this->user, 'formatToParameters', [$array]);
-        $expected    = ['sort' => 'foo', 'direction' => 'desc'];
-        $this->assertEquals($expected, $resultArray);
+        $this->assertSame(
+            [['sort' => 'foo', 'direction' => 'desc'], ['sort' => 'bar', 'direction' => 'asc']],
+            $this->invokeMethod($this->user, 'formatToSortList', [['foo' => 'desc', 'bar' => 'asc']])
+        );
 
-        $array       = ['foo' => 'desc', 'bar' => 'asc'];
-        $resultArray = $this->invokeMethod($this->user, 'formatToParameters', [$array]);
-        $expected    = ['sort' => 'foo', 'direction' => 'desc'];
-        $this->assertEquals($expected, $resultArray);
+        $this->assertSame(
+            [['sort' => 'foo', 'direction' => $this->direction], ['sort' => 'bar', 'direction' => 'desc']],
+            $this->invokeMethod($this->user, 'formatToSortList', [['foo', 'bar' => 'desc']])
+        );
     }
 
     /**
