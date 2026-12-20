@@ -36,6 +36,9 @@ class Provider extends ServiceProvider
         $this->registerMacros();
     }
 
+    /**
+     * @return void
+     */
     public function registerBladeDirectives()
     {
         $this->callAfterResolving('blade.compiler', function (BladeCompiler $compiler) {
@@ -53,11 +56,17 @@ class Provider extends ServiceProvider
         });
     }
 
+    /**
+     * @return void
+     */
     public function registerBladeComponents()
     {
         Blade::component('sortablelink', SortableLink::class);
     }
 
+    /**
+     * @return void
+     */
     public function registerMacros()
     {
         // Kept for backward compatibility, the package itself uses Request::filled() now

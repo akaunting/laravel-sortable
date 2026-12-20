@@ -7,6 +7,10 @@ use Throwable;
 
 class SortableException extends Exception
 {
+    /**
+     * @param  string  $message  the relation name for the codes 1 and 2
+     * @param  int  $code  0: invalid sort argument, 1: missing relation, 2: unsupported relation
+     */
     public function __construct($message = '', $code = 0, ?Throwable $previous = null)
     {
         switch ($code) {

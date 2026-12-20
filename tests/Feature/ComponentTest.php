@@ -35,4 +35,12 @@ class ComponentTest extends TestCase
         $this->assertStringNotContainsString('1337', $html);
         $this->assertStringContainsString('{{ 7 * 191 }}', $html);
     }
+
+    public function testComponentForwardsHtmlAttributes(): void
+    {
+        $html = Blade::render('<x-sortablelink column="name" title="Name" class="btn" rel="nofollow" :arguments="[\'class\' => \'active\']" />');
+
+        $this->assertStringContainsString('class="btn active"', $html);
+        $this->assertStringContainsString('rel="nofollow"', $html);
+    }
 }

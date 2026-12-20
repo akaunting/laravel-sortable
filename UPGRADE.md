@@ -1,0 +1,28 @@
+# Upgrade Guide
+
+## From 3.0 to 3.1
+
+No change is required for the documented usage. Check the points below if you relied on the old behavior.
+
+- **Unusable sort values from the request are ignored.** A `sort` value that can not be used (an unsupported relation like `HasMany`, a relation name instead of a column, `a.b.c`...) no longer throws a `SortableException` or an SQL error, the default sorting is applied instead. An unsupported relation passed to `sortable()` in your own code still throws.
+- **The sorting logic moved to `Akaunting\Sortable\Support\Sorter`.** The trait now only adds `scopeSortable()` to your models. Its private helpers (`columnExists()`, `parseParameters()`, `queryJoinBuilder()`...) are no longer part of the model: a method with the same name in your model does not change the sorting anymore, and does not break it either.
+- **Custom `{column}Sortable()` methods may be protected or private.** They are still called with the query and the direction.
+- **Relations can be sorted from the request.** `?sort=author.name` works when `author` or `author.name` is in `$sortable`, or when the model has no `$sortable`. The column is checked against the related model's `$sortable` (or its columns).
+- **`$sortableAs` aliases can be sorted from the request.**
+- **HTML attributes of `<x-sortablelink>`** (`class`, `rel`...) are added to the link.
+
+## 3.0.2 and 2.0.4
+
+- The joined table of self-referencing relations (`parent`, `children`...) is aliased as `sortable_{table}`, the base table keeps its name. Custom `{column}Sortable()` methods using the old `parent_{table}` alias must be updated.
+- `protected $sortable` of related models is respected, it was ignored before.
+- Links only keep the query string of the current request, the request body (form fields) is no longer added to them.
+- When `$sortable` is not defined and the model sets `$visible`, only the visible columns can be sorted.
+
+## 3.0.1 and 2.0.3
+
+- `&` in the generated links is rendered as `&amp;` (valid HTML, browsers behave the same). Update tests comparing the exact output.
+- When `$sortable` is not defined, the `$hidden` columns of the model can no longer be sorted.
+
+## From 2.x to 3.0
+
+- PHP 8.2 and Laravel 10 or later are required. Stay on 2.x for Laravel 9, security fixes are released as 2.0.x.

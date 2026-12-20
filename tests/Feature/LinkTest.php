@@ -207,6 +207,59 @@ class LinkTest extends TestCase
         Blade::compileString('@sortablelink()');
     }
 
+    public function testCustomHrefWithQueryStringAndFragment(): void
+    {
+        $link = SortableLink::render(['column', 'ColumnTitle', [], ['href' => '/users?tab=1#list']]);
+
+        $this->assertStringStartsWith('<a href="http://localhost/users?tab=1&amp;sort=column&amp;direction=asc#list"', $link);
+    }
+
+    public function testUppercaseDirectionIsRecognized(): void
+    {
+        Config::set('sortable.active_anchor_class', 'active');
+        Config::set('sortable.direction_anchor_class_prefix', 'sorted');
+
+        Request::replace(['sort' => 'column', 'direction' => 'DESC']);
+
+        $link = SortableLink::render(['column']);
+
+        $this->assertStringStartsWith('<a class="active sorted-desc"', $link);
+        $this->assertStringContainsString('direction=asc', $link);
+        $this->assertStringContainsString('fa fa-sort-desc', $link);
+    }
+
+    public function testFormattingFunctionAcceptsCallables(): void
+    {
+        Config::set('sortable.formatting_function', 'Illuminate\Support\Str::headline');
+
+        $this->assertStringContainsString('>First Name</a>', SortableLink::render(['first_name']));
+    }
+
+    public function testCustomTitleIsNotEscapedTwiceWithoutFormatting(): void
+    {
+        Config::set('sortable.format_custom_titles', false);
+
+        $link = SortableLink::render(['column', 'Q&amp;A']);
+
+        $this->assertStringContainsString('>Q&amp;A</a>', $link);
+        $this->assertStringNotContainsString('&amp;amp;', $link);
+    }
+
+    public function testInvalidUnsortedDirectionFallsBackToAsc(): void
+    {
+        Config::set('sortable.default_direction_unsorted', null);
+
+        $this->assertStringContainsString('direction=asc', SortableLink::render(['column']));
+    }
+
+    public function testBooleanAnchorAttributes(): void
+    {
+        $link = SortableLink::render(['column', 'ColumnTitle', [], ['download' => true, 'hidden' => false]]);
+
+        $this->assertStringContainsString('" download>', $link);
+        $this->assertStringNotContainsString('hidden', $link);
+    }
+
     public function testParseParameters(): void
     {
         $parameters  = ['column'];

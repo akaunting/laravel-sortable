@@ -18,6 +18,12 @@
             "email": "info@akaunting.com",
             "homepage": "https://akaunting.com",
             "role": "Developer"
+        },
+        {
+            "name": "Cüneyt Şentürk",
+            "email": "info@akaunting.com",
+            "homepage": "https://akaunting.com",
+            "role": "Developer"
         }
     ],
     "require": {
@@ -25,8 +31,9 @@
         "laravel/framework": "^10.0|^11.0|^12.0|^13.0"
     },
     "require-dev": {
-        "phpunit/phpunit": "^10.5.62|^11.5.50|^12.5.8",
-        "orchestra/testbench": "^8.0|^9.1.4|^10.8|^11.0"
+        "larastan/larastan": "^2.9|^3.0",
+        "orchestra/testbench": "^8.0|^9.1.4|^10.8|^11.0",
+        "phpunit/phpunit": "^10.5.62|^11.5.50|^12.5.8"
     },
     "autoload": {
         "psr-4": {
@@ -45,6 +52,13 @@
             ]
         }
     },
-    "minimum-stability": "dev",
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --memory-limit=1G"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
     "prefer-stable": true
 }

@@ -3,6 +3,8 @@
 namespace Akaunting\Sortable\Tests\Feature;
 
 use Akaunting\Sortable\Exceptions\SortableException;
+use Akaunting\Sortable\Support\Sorter;
+use Illuminate\Database\Eloquent\Model;
 use Akaunting\Sortable\Tests\Models\Account;
 use Akaunting\Sortable\Tests\TestCase;
 use Illuminate\Support\Arr;
@@ -350,9 +352,13 @@ class TraitTest extends TestCase
      * @return mixed Method return.
      * @throws \ReflectionException
      */
-    protected function invokeMethod(object &$object, string $methodName, array $parameters = [])
+    /**
+     * Call a protected method of the Sorter of the given model.
+     */
+    protected function invokeMethod(Model $model, string $methodName, array $parameters = [])
     {
-        $reflection = new \ReflectionClass(get_class($object));
+        $object     = new Sorter($model);
+        $reflection = new \ReflectionClass($object);
         $method     = $reflection->getMethod($methodName);
         return $method->invokeArgs($object, $parameters);
     }

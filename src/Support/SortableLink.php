@@ -10,6 +10,8 @@ use Illuminate\Support\Str;
 class SortableLink
 {
     /**
+     * @param  array<int, mixed>  $parameters  column, title, query parameters, anchor attributes
+     *
      * @throws SortableException
      */
     public static function render(array $parameters): string
@@ -38,6 +40,9 @@ class SortableLink
     }
 
     /**
+     * @param  array<int, mixed>  $parameters
+     * @return array{0: string, 1: string, 2: mixed, 3: array<string, mixed>, 4: array<string, mixed>}
+     *
      * @throws SortableException
      */
     public static function parseParameters(array $parameters): array
@@ -56,6 +61,8 @@ class SortableLink
     /**
      * Explodes parameter if possible and returns array [column, relation]
      * Empty array is returned if explode could not run eg: separator was not found.
+     *
+     * @return array<int, string>
      *
      * @throws SortableException
      */
@@ -87,31 +94,32 @@ class SortableLink
             return $title;
         }
 
-        if ($title === null) {
-            $title = $sortColumn;
-        } elseif (! config('sortable.format_custom_titles')) {
-            return $title;
-        }
+        // Format column names, and custom titles only when enabled
+        $shouldFormat = ($title === null) || config('sortable.format_custom_titles');
+        $title        = ($title === null) ? $sortColumn : (string) $title;
 
         $formatting_function = config('sortable.formatting_function');
-        if (! is_null($formatting_function) && function_exists($formatting_function)) {
+
+        if ($shouldFormat && ! is_null($formatting_function) && is_callable($formatting_function)) {
             $title = call_user_func($formatting_function, $title);
         }
 
-        // clear special chars
-        $title = htmlspecialchars_decode($title, ENT_QUOTES);
-
-        return $title;
+        // Clear special chars, the title is escaped again when the link is rendered.
+        // Done for every title so an already escaped one (Blade component attribute) is not escaped twice.
+        return htmlspecialchars_decode((string) $title, ENT_QUOTES);
     }
 
-    private static function getDirectionAndIcon($sortColumn, $sortParameter): array
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private static function getDirectionAndIcon(string $sortColumn, string $sortParameter): array
     {
         $icon = self::selectIcon($sortColumn);
 
         $sort = request()->input('sort');
-        $dir = request()->input('direction');
+        $dir  = self::getRequestDirection();
 
-        if (($sort == $sortParameter) && in_array($dir, ['asc', 'desc'])) {
+        if (($sort === $sortParameter) && in_array($dir, ['asc', 'desc'], true)) {
             $icon .= ($dir === 'asc')
                             ? config('sortable.icons.asc_suffix')
                             : config('sortable.icons.desc_suffix');
@@ -119,7 +127,11 @@ class SortableLink
             $direction = ($dir === 'desc') ? 'asc' : 'desc';
         } else {
             $icon      = config('sortable.icons.sortable');
-            $direction = config('sortable.default_direction_unsorted');
+            $direction = strtolower((string) config('sortable.default_direction_unsorted', 'asc'));
+
+            if (! in_array($direction, ['asc', 'desc'], true)) {
+                $direction = 'asc';
+            }
         }
 
         $icon = static::getIconHtml($icon);
@@ -127,7 +139,7 @@ class SortableLink
         return [$icon, $direction];
     }
 
-    private static function selectIcon($sortColumn): string
+    private static function selectIcon(string $sortColumn): string
     {
         $icon = config('sortable.icons.default');
 
@@ -158,6 +170,8 @@ class SortableLink
 
     /**
      * Take care of special case, when `class` is passed to the sortablelink.
+     *
+     * @param  array<string, mixed>  $anchorAttributes
      */
     private static function getAnchorClass(string $sortColumn, array &$anchorAttributes = []): string
     {
@@ -175,7 +189,7 @@ class SortableLink
 
         $directionClassPrefix = config('sortable.direction_anchor_class_prefix');
         if (($directionClassPrefix !== null) && self::shouldShowActive($sortColumn)) {
-            $class[] = $directionClassPrefix . ((request()->input('direction') === 'asc')
+            $class[] = $directionClassPrefix . ((self::getRequestDirection() === 'asc')
                                                     ? config('sortable.icons.asc_suffix', '-asc')
                                                     : config('sortable.icons.desc_suffix', '-desc'));
         }
@@ -187,10 +201,20 @@ class SortableLink
         }
 
         $class = array_filter($class, function ($value) {
-            return $value !== null && $value !== '';
+            return (string) $value !== '';
         });
 
         return (empty($class)) ? '' : ' class="' . e(implode(' ', $class)) . '"';
+    }
+
+    /**
+     * The sorting itself accepts the direction in any case (DESC), so the link has to do the same.
+     */
+    private static function getRequestDirection(): ?string
+    {
+        $direction = request()->input('direction');
+
+        return is_string($direction) ? strtolower($direction) : null;
     }
 
     private static function shouldShowActive(string $sortColumn): bool
@@ -198,6 +222,9 @@ class SortableLink
         return request()->has('sort') && (request()->input('sort') === $sortColumn);
     }
 
+    /**
+     * @param  array<string, mixed>  $queryParameters
+     */
     private static function buildQueryString(array $queryParameters, string $sortParameter, string $direction): string
     {
         $checkStrlenOrArray = function ($element) {
@@ -218,6 +245,9 @@ class SortableLink
         return $queryString;
     }
 
+    /**
+     * @param  array<int|string, mixed>  $anchorAttributes
+     */
     private static function buildAnchorAttributesString(array $anchorAttributes): string
     {
         if (empty($anchorAttributes)) {
@@ -233,7 +263,14 @@ class SortableLink
                 continue;
             }
 
-            if (is_array($v) || is_object($v)) {
+            if (is_array($v) || (is_object($v) && ! method_exists($v, '__toString')) || $v === false) {
+                continue;
+            }
+
+            // Boolean attributes (download, hidden...) are rendered without a value
+            if ($v === true) {
+                $attributes[] = $k;
+
                 continue;
             }
 
@@ -243,6 +280,9 @@ class SortableLink
         return empty($attributes) ? '' : ' ' . implode(' ', $attributes);
     }
 
+    /**
+     * @param  array<string, mixed>  $anchorAttributes
+     */
     private static function buildUrl(string $queryString, array $anchorAttributes): string
     {
         // Keep the leading slash, so the request path is never taken as a full URL (javascript://...)
@@ -252,7 +292,17 @@ class SortableLink
             $path = $anchorAttributes['href'];
         }
 
-        $url = url($path . "?" . $queryString);
+        // Keep the fragment at the end and append to an existing query string of a custom href
+        $fragment = '';
+
+        if (($position = strpos($path, '#')) !== false) {
+            $fragment = substr($path, $position);
+            $path     = substr($path, 0, $position);
+        }
+
+        $separator = str_contains($path, '?') ? '&' : '?';
+
+        $url = url($path . $separator . $queryString) . $fragment;
 
         return self::isSafeHref($url) ? $url : url('/?' . $queryString);
     }

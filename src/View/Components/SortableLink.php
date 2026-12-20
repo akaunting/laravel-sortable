@@ -5,6 +5,7 @@ namespace Akaunting\Sortable\View\Components;
 use Akaunting\Sortable\Support\SortableLink as Base;
 use Illuminate\Support\HtmlString;
 use Illuminate\View\Component;
+use Illuminate\View\ComponentAttributeBag;
 
 class SortableLink extends Component
 {
@@ -25,14 +26,14 @@ class SortableLink extends Component
     /**
      * The sortablelink query.
      *
-     * @var array
+     * @var array<string, mixed>
      */
     public $query;
 
     /**
      * The sortablelink arguments.
      *
-     * @var array
+     * @var array<string, mixed>
      */
     public $arguments;
 
@@ -41,8 +42,8 @@ class SortableLink extends Component
      *
      * @param  string  $column
      * @param  string|\Illuminate\Contracts\Support\Htmlable|null  $title
-     * @param  array  $query
-     * @param  array  $arguments
+     * @param  array<string, mixed>  $query
+     * @param  array<string, mixed>  $arguments
      * @return void
      */
     public function __construct($column, $title = null, $query = [], $arguments = [])
@@ -56,19 +57,41 @@ class SortableLink extends Component
     /**
      * Get the view / contents that represent the component.
      *
-     * The link is returned as an HtmlString on purpose: a plain string returned
-     * from a component is compiled by Laravel as a Blade template, which would
-     * evaluate request and title data as Blade code.
+     * A fixed view file is returned, never a string: a plain string returned from a component
+     * is compiled by Laravel as a Blade template, which would evaluate request and title data
+     * as Blade code. The view calls buildLink() with the component's HTML attributes (class,
+     * rel...), which are only known when the component is rendered.
      *
-     * @return \Illuminate\Contracts\Support\Htmlable
+     * @return \Illuminate\Contracts\View\View
      */
     public function render()
     {
+        return view()->file(__DIR__ . '/views/sortablelink.blade.php');
+    }
+
+    /**
+     * Build the link, plain HTML attributes of the component are added to the anchor.
+     *
+     * @param  \Illuminate\View\ComponentAttributeBag|array<string, mixed>  $attributes
+     */
+    public function buildLink($attributes = []): HtmlString
+    {
+        if ($attributes instanceof ComponentAttributeBag) {
+            $attributes = $attributes->getAttributes();
+        }
+
+        $attributes = (array) $attributes;
+        $arguments = (array) $this->arguments;
+
+        if (isset($attributes['class'], $arguments['class'])) {
+            $arguments['class'] = $attributes['class'] . ' ' . $arguments['class'];
+        }
+
         return new HtmlString(Base::render([
             $this->column,
             $this->title,
             $this->query,
-            $this->arguments,
+            array_merge($attributes, $arguments),
         ]));
     }
 }

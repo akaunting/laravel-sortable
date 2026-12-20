@@ -29,6 +29,31 @@ php artisan vendor:publish --tag=sortable
 
 You can change the column sorting settings of your app from `config/sortable.php` file
 
+| Option | Default | Description |
+|---|---|---|
+| `types` | alpha, amount, numeric | Icon of the sorted column when it is listed, e.g. `name` gets `fa fa-sort-alpha-asc` |
+| `icons.enabled` | `true` | Show an icon next to the link title |
+| `icons.wrapper` | `<i class="{icon}"></i>` | HTML of the icon, `{icon}` is replaced with the icon class |
+| `icons.default` | `fa fa-sort` | Icon of the sorted column when it is not listed in `types` |
+| `icons.sortable` | `fa fa-sort` | Icon of the columns the list is not sorted by, `null` for no icon |
+| `icons.clickable` | `false` | Put the icon inside the link |
+| `icons.prefix` / `icons.suffix` | `&nbsp;` / empty | HTML added before / after the icon |
+| `icons.asc_suffix` / `icons.desc_suffix` | `-asc` / `-desc` | Added to the icon class of the sorted column |
+| `anchor_class` | `null` | Class of every link |
+| `active_anchor_class` | `null` | Class of the link of the sorted column |
+| `direction_anchor_class_prefix` | `null` | Class of the link of the sorted column, followed by `icons.asc_suffix` or `icons.desc_suffix`, e.g. `sort` gives `sort-asc` |
+| `relation_column_separator` | `.` | Separator of `relation.column` |
+| `formatting_function` | `ucfirst` | Function (any callable name) applied to the column name used as title, `null` to turn it off |
+| `format_custom_titles` | `true` | Apply `formatting_function` to the titles you pass too |
+| `inject_title_as` | `null` | Query parameter name to add the title of the sorted column to the request |
+| `allow_request_modification` | `true` | Add the default sorting to the request, so the links show it on the first load |
+| `default_direction` | `asc` | Direction when only a column is given, e.g. `sortable('id')` |
+| `default_direction_unsorted` | `asc` | Direction of the links of the columns the list is not sorted by |
+| `default_first_column` | `false` | Sort by the first column of `$sortable` when no sorting is requested |
+| `join_type` | `leftJoin` | Join used for relation sorting: `join`, `leftJoin` or `rightJoin` |
+
+Columns of the table can be sorted when a model has no `$sortable`, except the `$hidden` ones (and the ones missing from `$visible` when it is set). The table's columns are read from the database once per request.
+
 ## Usage
 
 All you have to do is use the `Sortable` trait inside your model and define the `$sortable` fields.
@@ -131,21 +156,24 @@ class Post extends Model
     public $sortable = [
         'id',
         'title',
-        'author',
+        'author',       // allows sorting by any sortable column of the Author model
+        // 'author.name', // or allow only this column of the relation
         'created_at',
         'updated_at',
     ];
 
     /**
-    * Get the author associated with the post.
+    * Get the author of the post.
     */
     public function author()
     {
-        return $this->hasOne(\App\Models\Author::class);
+        return $this->belongsTo(\App\Models\Author::class);
     }
     ...
 }
 ```
+
+The column itself is checked against the related model: it must be in the `$sortable` array of `Author`, or a non-hidden column of its table when `$sortable` is not defined there. When the parent model doesn't define `$sortable`, every supported relation can be sorted the same way.
 
 And you can use the relation in views:
 
@@ -155,6 +183,8 @@ And you can use the relation in views:
 @sortablelink('title', trans('general.title'))
 @sortablelink('author.name', trans('general.author'))
 ```
+
+Sort values coming from the request that can't be used (unknown or unsupported relations, columns that are not allowed...) are ignored and the default sorting is applied.
 
 > **Note**: In case there is a self-referencing model (like comments, categories etc.); the joined table will be aliased with the `sortable_` prefix (e.g. `sortable_categories`), the base table keeps its name so global scopes still apply to it. `MorphOne` joins only match the parent's morph type and soft deleted related rows are not joined.
 
@@ -206,11 +236,23 @@ In view
 @sortablelink('nick_name', 'nick')
 ```
 
-It's very useful when you want to sort results using [`withCount()`](https://laravel.com/docs/eloquent-relationships#counting-related-models).
+It's very useful when you want to sort results using [`withCount()`](https://laravel.com/docs/eloquent-relationships#counting-related-models):
+
+```php
+public $sortableAs = [
+    'comments_count',
+];
+
+$posts = Post::withCount('comments')->sortable()->paginate(10);
+```
+
+```blade
+@sortablelink('comments_count', trans('general.comments'))
+```
 
 ## Changelog
 
-Please see [Releases](../../releases) for more information what has changed recently.
+Please see [Releases](../../releases) for more information what has changed recently, and [UPGRADE](UPGRADE.md) when moving to a new version.
 
 ## Contributing
 
@@ -223,6 +265,7 @@ Please review [our security policy](https://github.com/akaunting/laravel-sortabl
 ## Credits
 
 - [Denis Duliçi](https://github.com/denisdulici)
+- [Cüneyt Şentürk](https://github.com/cuneytsenturk)
 - [Martin Kiesel](https://github.com/Kyslik)
 - [All Contributors](../../contributors)
 
