@@ -4,7 +4,10 @@
 
 3.1.1 is a security release, update as soon as possible. Check the points below if you sort by relations from the request.
 
-- **Relations of a model without `$sortable` need a return type to be sorted from the request.** `public function author(): BelongsTo`. Before, any public method without parameters could be called through `?sort=method.column`. Relations without return type still work when listed in `$sortable` or used in the default sorting of your code.
+- **Relations of a model without `$sortable` need a return type to be sorted from the request.** `public function author(): BelongsTo`. Before, on such models any public method without return type and without required parameters could be called through `?sort=method.column`. Relations without return type still work when listed in `$sortable` or used in the default sorting of your code.
+- **Relations of a model without `$sortable` follow `$hidden` and `$visible`**, like its columns: a hidden relation can not be sorted from the request.
+- **A listed name used as a column** (a table column, or a computed column with a custom method or a `$sortableAs` alias) is never called as a relation from the request.
+- **Relations to a model on another connection are ignored from the request**, they can not be joined.
 - **Relations after the first one must be listed.** `?sort=author.company.name` needs `'company'` (or `'company.name'`) in the `$sortable` of the `Author` model, or the whole path in the first model's `$sortable`. A model without `$sortable` no longer allows the next relation.
 - **Request paths have at most 3 relations** by default, see the new `max_relation_depth` config.
 - **The column of a relation path is checked from the request:** a relation name of the related model is ignored, and its custom `{column}Sortable()` methods and `$sortableAs` aliases are only used when the whole path is listed in `$sortable`.
@@ -15,10 +18,15 @@
 - **An invalid `default_direction` config value falls back to `asc`.**
 - **`max_relation_depth` also applies to paths listed in `$sortable`.** Only `0` disables the limit, an invalid value uses `3`.
 - **A column is no longer treated as a relation** when the model has an untyped method of the same name, e.g. a `status` column next to a `status()` helper.
-- **Unusable relation paths are ignored instead of throwing**, e.g. a relation method throwing an exception. Relations of the default sorting in your code still throw a `SortableException`, `MorphTo` included.
-- **Custom `{column}Sortable()` methods of related models get the alias of the joined table** as third argument.
+- **Unusable relation paths are ignored instead of throwing**, e.g. a relation method throwing an exception. Relations of the default sorting in your code still throw a `SortableException` (`MorphTo` included) when they are the main sorting; as tie-breakers of a request sort they are skipped silently.
+- **Custom `{column}Sortable()` methods get the table as third argument**: the alias of the joined table for a related model, the table of the model otherwise. Check methods that already have a third parameter with a default value.
 - **Long aliases are hashed** (`sortable_{hash}`) to stay within the identifier limit of the database. When no alias can be used, a `SortableException` with code `3` is thrown and the query is left as it was.
-- **Models without `$sortable`** run one schema query per table and request to check the columns, as before; relations are now checked on the related table too.
+- **Schema queries:** models without `$sortable` read the columns of their table once per request, as before, and now of the related tables too. Models with `$sortable` may also read them once per request, when a listed name is also a method of the model or when parent columns of the select must be qualified for a join.
+- **Column names are used as written in the table** when `$sortable` is not defined: `?sort=NAME` orders by `name` instead of failing on PostgreSQL.
+- **Custom `{column}Sortable()` methods of the default sorting are not tie-breakers** of a request sort, they may join the same tables as the requested column. They are still used when the default sorting applies.
+- **A relation name listed in `$sortable` is skipped in the default sorting** (`default_first_column`, `sortable('author')`) instead of ordering by a column that does not exist.
+- **The default sorting no longer overwrites the sort of another list** on the same page: it is merged into the request only when the request has no `sort`.
+- **Joins of sub queries (`joinSub`) are recognized with a table prefix**, a relation to the same table gets its own alias instead of an ambiguous column error.
 - **An empty `relation_column_separator` config value falls back to `.`**
 
 ## From 3.0 to 3.1

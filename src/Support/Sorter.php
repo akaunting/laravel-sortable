@@ -87,8 +87,9 @@ class Sorter
             return $query;
         }
 
-        // The first default column is shown as the active one by the links
-        if (config('sortable.allow_request_modification', true)) {
+        // The first default column is shown as the active one by the links, unless the request already has a sort
+        // (of another list on the same page, which must keep it)
+        if (config('sortable.allow_request_modification', true) && ! request()->filled('sort')) {
             request()->merge($defaultSortList[0]);
             request()->attributes->set('sortable.merged', $defaultSortList[0]);
         }
@@ -115,6 +116,11 @@ class Sorter
     {
         foreach ($defaultSortList as $sortParameters) {
             if ($sortParameters['sort'] === $requestSort) {
+                continue;
+            }
+
+            // A custom method may join tables the requested column joined too, it is only used as the main sorting
+            if (is_string($sortParameters['sort']) && $this->hasCustomSortMethod($this->model, $sortParameters['sort'])) {
                 continue;
             }
 
@@ -202,12 +208,12 @@ class Sorter
                         return false;
                     }
 
-                    // A listed column with a method of the same name ("status" and status()) is not a relation
-                    if (! $this->isTypedRelation($model, $name)
-                        && in_array(strtolower($name), $this->getTableColumns($model), true)) {
+                    // A listed column with a method of the same name ("status" and status()), or a computed column
+                    // sorted by its custom method or alias, is not a relation: its method is never called
+                    if (! $this->isTypedRelation($model, $name) && $this->isListedColumn($model, $name)) {
                         return false;
                     }
-                } elseif ($index > 0 || ! $this->isTypedRelation($model, $name)) {
+                } elseif ($index > 0 || ! $this->isTypedRelation($model, $name) || $this->isHiddenName($model, $name)) {
                     return false;
                 }
             }
@@ -236,6 +242,33 @@ class Sorter
     }
 
     /**
+     * A listed name used as a column: a column of the table, or a column sorted by a custom method or an alias.
+     */
+    protected function isListedColumn(Model $model, string $name): bool
+    {
+        return in_array(strtolower($name), $this->getTableColumns($model), true)
+            || $this->hasCustomSortMethod($model, $name)
+            || in_array($name, (array) $this->getSortableProperty($model, 'sortableAs'), true);
+    }
+
+    /**
+     * A name the model hides from its array form ($hidden, or missing from $visible), the order of the results
+     * would leak information about its values.
+     */
+    protected function isHiddenName(Model $model, string $name): bool
+    {
+        $lowerName = strtolower($name);
+
+        if (in_array($lowerName, array_map('strtolower', $model->getHidden()), true)) {
+            return true;
+        }
+
+        $visible = $model->getVisible();
+
+        return ! empty($visible) && ! in_array($lowerName, array_map('strtolower', $visible), true);
+    }
+
+    /**
      * Resolve a relation for a request check, any error of the method only means it can not be used.
      *
      * @return BelongsTo<Model, Model>|HasOne<Model, Model>|MorphOne<Model, Model>|null
@@ -252,7 +285,18 @@ class Sorter
             return null;
         }
 
-        return $this->isSupportedRelation($relation) ? $relation : null;
+        if (! $this->isSupportedRelation($relation)) {
+            return null;
+        }
+
+        // A related model on another connection can not be joined
+        $default = config('database.default');
+
+        if (($relation->getRelated()->getConnectionName() ?? $default) !== ($model->getConnectionName() ?? $default)) {
+            return null;
+        }
+
+        return $relation;
     }
 
     /**
@@ -379,7 +423,12 @@ class Sorter
 
         if (in_array($column, (array) $this->getSortableProperty($model, 'sortableAs'), true)) {
             $query = $query->orderBy($column, $direction);
-        } elseif ($this->columnExists($model, $column)) {
+        } elseif ($this->columnExists($model, $column) && ! $this->isRelationName($model, $column)) {
+            // Without $sortable, use the spelling of the table instead of the one of the request
+            if (is_null($this->getSortableProperty($model, 'sortable'))) {
+                $column = (string) $this->getTableColumnName($model, $column);
+            }
+
             $query = $query->orderBy($table . '.' . $column, $direction);
         }
 
@@ -592,8 +641,13 @@ class Sorter
      */
     protected function getJoinAlias(Builder $query, $table): ?string
     {
+        $prefix = '';
+
         if ($table instanceof Expression) {
             $table = (string) $table->getValue($query->getQuery()->getGrammar());
+
+            // The grammar already added the table prefix to the alias of a joinSub
+            $prefix = $query->getModel()->getConnection()->getTablePrefix();
         }
 
         if (! is_string($table)) {
@@ -601,10 +655,16 @@ class Sorter
         }
 
         if (preg_match('/\s+as\s+[`"\[]?([^`"\]\s]+)[`"\]]?\s*$/i', $table, $matches)) {
-            return $matches[1];
+            $alias = $matches[1];
+        } else {
+            $alias = trim($table, '`"[] ');
         }
 
-        return trim($table, '`"[] ');
+        if ($prefix !== '' && strpos($alias, $prefix) === 0) {
+            $alias = substr($alias, strlen($prefix));
+        }
+
+        return $alias;
     }
 
     protected function joinHasKeys(JoinClause $join, string $parentKey, string $relatedKey): bool
@@ -788,20 +848,27 @@ class Sorter
 
         // Never allow sorting by hidden columns (password, tokens...) through the schema fallback,
         // the order of the results would leak information about their values.
-        // Column names are case insensitive in the database, so compare them the same way.
-        $lowerColumn = strtolower($column);
-
-        if (in_array($lowerColumn, array_map('strtolower', $model->getHidden()), true)) {
+        // Hidden names are compared case insensitively, as the database may treat column names.
+        if ($this->isHiddenName($model, $column)) {
             return false;
         }
 
-        $visible = $model->getVisible();
+        return ! is_null($this->getTableColumnName($model, $column));
+    }
 
-        if (! empty($visible) && ! in_array($lowerColumn, array_map('strtolower', $visible), true)) {
-            return false;
+    /**
+     * The column of the table as written in the database, the query must use this spelling
+     * (quoted identifiers are case sensitive on PostgreSQL).
+     */
+    protected function getTableColumnName(Model $model, string $column): ?string
+    {
+        foreach ($this->getTableColumnNames($model) as $name) {
+            if (strtolower($name) === strtolower($column)) {
+                return $name;
+            }
         }
 
-        return in_array($lowerColumn, $this->getTableColumns($model), true);
+        return null;
     }
 
     /**
@@ -811,13 +878,23 @@ class Sorter
      */
     protected function getTableColumns(Model $model): array
     {
+        return array_map('strtolower', $this->getTableColumnNames($model));
+    }
+
+    /**
+     * Columns of the table of the model as written in the database, read once per request.
+     *
+     * @return array<int, string>
+     */
+    protected function getTableColumnNames(Model $model): array
+    {
         $connection = $model->getConnection()->getName();
         $key = 'sortable.columns.' . $connection . '.' . $model->getTable();
 
         $columns = request()->attributes->get($key);
 
         if (! is_array($columns)) {
-            $columns = array_map('strtolower', Schema::connection($connection)->getColumnListing($model->getTable()));
+            $columns = array_map('strval', Schema::connection($connection)->getColumnListing($model->getTable()));
 
             request()->attributes->set($key, $columns);
         }

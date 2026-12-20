@@ -214,7 +214,11 @@ class RequestSortingTest extends TestCase
 
     public function testSchemaColumnCheckIsCaseInsensitive()
     {
-        $this->assertStringContainsString('order by "articles"."TITLE" asc', Article::query()->sortable(['TITLE' => 'asc'])->toSql());
+        // The column is written as in the table, a quoted "TITLE" would not exist on PostgreSQL
+        $this->assertStringContainsString('order by "articles"."title" asc', Article::query()->sortable(['TITLE' => 'asc'])->toSql());
+
+        Request::replace(['sort' => 'TITLE', 'direction' => 'desc']);
+        $this->assertStringContainsString('order by "articles"."title" desc', Article::query()->sortable()->toSql());
     }
 
     public function testModelMethodsNamedLikeThePackageHelpersDoNotChangeTheSorting(): void

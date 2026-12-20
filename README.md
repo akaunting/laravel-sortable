@@ -53,7 +53,7 @@ You can change the column sorting settings of your app from `config/sortable.php
 | `join_type` | `leftJoin` | Join used for relation sorting: `join`, `leftJoin` or `rightJoin` |
 | `max_relation_depth` | `3` | Maximum number of relations in a sort path coming from the request, `0` for no limit |
 
-Columns of the table can be sorted when a model has no `$sortable`, except the `$hidden` ones (and the ones missing from `$visible` when it is set). The table's columns are read from the database once per request.
+Columns of the table can be sorted when a model has no `$sortable`, except the `$hidden` ones (and the ones missing from `$visible` when it is set). The table's columns are read from the database once per request; models with `$sortable` may read them too to tell columns and relations apart when joining.
 
 ## Usage
 
@@ -108,7 +108,7 @@ $posts = $post->sortable(['published_at' => 'desc', 'title'])->paginate(10);
 // $post->orderBy('posts.published_at', 'desc')->orderBy('posts.title', 'asc')
 ```
 
-When the user sorts by a column with a link, that column comes first and the default columns are kept as tie-breakers, so the rows with the same value keep a stable order between pages:
+When the user sorts by a column with a link, that column comes first and the default columns are kept as tie-breakers, so the rows with the same value keep a stable order between pages (default columns with a custom `{column}Sortable()` method are not used as tie-breakers):
 
 ```php
 // ?sort=author.name&direction=asc

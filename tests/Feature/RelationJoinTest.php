@@ -288,4 +288,194 @@ class RelationJoinTest extends TestCase
             $this->assertNotNull(Doc::query()->sortable()->getQuery()->orders, var_export($value, true));
         }
     }
+
+    public function testListedComputedColumnWithAMethodOfTheSameNameIsNotCalledAsARelation(): void
+    {
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            public static $called = false;
+
+            protected $table = 'docs';
+
+            public $sortable = ['score'];
+
+            public function scoreSortable($query, $direction)
+            {
+                return $query->orderBy('docs.number', $direction);
+            }
+
+            public function score()
+            {
+                static::$called = true;
+
+                return $this->belongsTo(Contact::class, 'customer_id');
+            }
+        };
+
+        Request::replace(['sort' => 'score.name', 'direction' => 'asc']);
+
+        $this->assertNull($model->newQuery()->sortable()->getQuery()->orders);
+        $this->assertFalse($model::$called);
+    }
+
+    public function testHiddenRelationsAreNotSortableWithoutSortable(): void
+    {
+        $hidden = new class extends Doc
+        {
+            protected $table = 'docs';
+
+            protected $hidden = ['Customer'];
+        };
+
+        $visible = new class extends Doc
+        {
+            protected $table = 'docs';
+
+            protected $visible = ['number', 'vendor'];
+        };
+
+        Request::replace(['sort' => 'customer.name', 'direction' => 'asc']);
+
+        $this->assertNull($hidden->newQuery()->sortable()->getQuery()->orders);
+        $this->assertNull($visible->newQuery()->sortable()->getQuery()->orders);
+
+        Request::replace(['sort' => 'vendor.name', 'direction' => 'asc']);
+
+        $this->assertSame(['d2', 'd3', 'd1'], $visible->newQuery()->sortable()->pluck('number')->all());
+    }
+
+    public function testRelationsToAnotherConnectionAreIgnoredFromTheRequest(): void
+    {
+        Doc::resolveRelationUsing('remoteCustomer', function ($doc) {
+            return $doc->belongsTo(\Akaunting\Sortable\Tests\Models\RemoteContact::class, 'customer_id');
+        });
+
+        Request::replace(['sort' => 'remoteCustomer.name', 'direction' => 'asc']);
+
+        $query = Doc::query()->sortable();
+
+        $this->assertNull($query->getQuery()->joins);
+        $this->assertNull($query->getQuery()->orders);
+    }
+
+    public function testJoinSubAliasIsFoundWithATablePrefix(): void
+    {
+        config()->set('database.connections.prefixed', [
+            'driver'   => 'sqlite',
+            'database' => ':memory:',
+            'prefix'   => 'ak_',
+        ]);
+
+        $schema = Schema::connection('prefixed');
+        $schema->create('contacts', function (Blueprint $table) {
+            $table->increments('id');
+            $table->string('name');
+        });
+        $schema->create('docs', function (Blueprint $table) {
+            $table->increments('id');
+            $table->unsignedInteger('customer_id');
+            $table->unsignedInteger('vendor_id');
+            $table->string('number');
+        });
+
+        $db = DB::connection('prefixed');
+        $db->table('contacts')->insert([['id' => 1, 'name' => 'Ada'], ['id' => 2, 'name' => 'Bea'], ['id' => 3, 'name' => 'Cem']]);
+        $db->table('docs')->insert([
+            ['id' => 1, 'customer_id' => 1, 'vendor_id' => 3, 'number' => 'd1'],
+            ['id' => 2, 'customer_id' => 2, 'vendor_id' => 1, 'number' => 'd2'],
+            ['id' => 3, 'customer_id' => 1, 'vendor_id' => 2, 'number' => 'd3'],
+        ]);
+
+        $model = new class extends Doc
+        {
+            protected $connection = 'prefixed';
+
+            protected $table = 'docs';
+        };
+
+        // The app uses the alias of the contacts table for a sub query
+        $sub = $db->table('contacts')->select('id', 'name');
+
+        Request::replace(['sort' => 'vendor.name', 'direction' => 'asc']);
+
+        $query = $model->newQuery()->joinSub($sub, 'contacts', 'contacts.id', '=', 'docs.customer_id')
+            ->select('docs.*')
+            ->sortable();
+
+        $this->assertSame(['d2', 'd3', 'd1'], $query->pluck('number')->all());
+    }
+
+    public function testCustomMethodsOfTheDefaultSortingAreNotTieBreakers(): void
+    {
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            public static $calls = 0;
+
+            protected $table = 'docs';
+
+            public $sortable = ['number', 'customer_id'];
+
+            public function numberSortable($query, $direction)
+            {
+                static::$calls++;
+
+                return $query->orderBy('docs.number', $direction);
+            }
+        };
+
+        Request::replace(['sort' => 'customer_id', 'direction' => 'asc']);
+
+        $query = $model->newQuery()->sortable(['number' => 'desc']);
+
+        $this->assertSame(0, $model::$calls);
+        $this->assertSame([['column' => 'docs.customer_id', 'direction' => 'asc']], $query->getQuery()->orders);
+    }
+
+    public function testRelationNameInTheDefaultSortingIsSkipped(): void
+    {
+        // A relation listed in $sortable (for its links) is not a column of the table
+        $model = new class extends Model
+        {
+            use Sortable;
+
+            protected $table = 'docs';
+
+            public $sortable = ['customer', 'number'];
+
+            public function customer()
+            {
+                return $this->belongsTo(Contact::class, 'customer_id');
+            }
+        };
+
+        $query = $model->newQuery()->sortable(['customer', 'number' => 'desc']);
+
+        $this->assertSame([['column' => 'docs.number', 'direction' => 'desc']], $query->getQuery()->orders);
+        $this->assertSame(['d3', 'd2', 'd1'], $query->pluck('number')->all());
+    }
+
+    public function testRequestSortOfAnotherListIsKept(): void
+    {
+        // The request sorts the second list (lines), the first list (docs) can not use it
+        Request::replace(['sort' => 'amount', 'direction' => 'desc']);
+
+        $line = new class extends Model
+        {
+            use Sortable;
+
+            protected $table = 'lines';
+
+            public $sortable = ['amount'];
+        };
+
+        Doc::query()->sortable(['number' => 'asc'])->get();
+
+        $this->assertSame('amount', request()->input('sort'));
+        $this->assertSame('desc', request()->input('direction'));
+        $this->assertSame([30, 20, 10], $line->newQuery()->sortable(['amount' => 'asc'])->pluck('amount')->map('intval')->all());
+    }
 }
